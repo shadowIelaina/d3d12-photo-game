@@ -3,7 +3,7 @@
 
 # 提灯者 · 摄影灰盒垂直切片
 
-> 四人小组期末项目「拍照游戏」的第一版技术底座（v0.1.8）。
+> 四人小组期末项目「拍照游戏」的第一版技术底座（v0.1.9）。
 > 目标是先跑通一条完整链路：**进场景 → 走到定点机位 → 进入拍照 → 出分 → 重拍**，
 > 后续四位场景作者在同一套 `SceneDefinition` / `GameSession` 框架上各自扩展场景。
 
@@ -82,7 +82,8 @@ lantern-photographer/
 │  │  └─ GameSession.h/.cpp    # 玩法总装（渲染无关的门面）
 │  ├─ render/
 │  │  ├─ d3d12/                # 设备/交换链/PSO/网格/ImGui 层
-│  │  │  └─ Log.h/.cpp         # lantern.log 诊断日志 + 错误弹窗
+│  │  │  ├─ Log.h/.cpp         # lantern.log 诊断日志 + 错误弹窗
+│  │  │  └─ CrashDump.h/.cpp   # minidump + dbghelp 调用栈符号化
 │  │  └─ shaders/Scene.hlsl    # 灰盒与角色共用着色器（顶点摆动）
 │  └─ app/                     # Win32 入口、消息循环、输入
 ├─ tests/                      # 纯逻辑测试（Linux 可直接跑）
@@ -314,6 +315,78 @@ C++ 异常、以及访问冲突这类 SEH 崩溃，也都会先写日志再弹�
 | `-3` / `-4` | 未捕获的 C++ 异常 / 未知异常（日志里有 `error.what()`） |
 | 其它非零 | 系统直接终止进程：优先看日志最后一行与「程序崩溃」弹窗 |
 
+### 4.1 崩溃转储与调用栈（v0.1.9）
+
+进程因访问冲突（`0xC0000005`）等 SEH 异常终止时，`SetUnhandledExceptionFilter`
+里会依次做三件事，然后再弹窗：
+
+1. 写 **`build\Release\lantern.dmp`**（`MiniDumpWriteDump`，`MiniDumpNormal`）；
+   双击可用 Visual Studio 打开，直接看崩溃线程的调用栈；
+2. 用 `dbghelp` 把**异常地址 + 调用栈**符号化写进 `lantern.log`：
+
+```text
+---- 崩溃调用栈（PDB 位于 exe 同目录 build\Release）----
+符号化 异常地址 未处理的 SEH 异常：
+  栈 #00 00007FFBB9DA8FBA  nvwgf2umx+0x2A8FBA  <no pdb symbol>
+  栈 #01 00007FFB...        LanternPhotographer+0x1F3A  lantern::gfx::ImGuiLayer::Draw+0x1A  (src/render/d3d12/ImGuiLayer.cpp:161)
+  ...
+---- 崩溃调用栈结束 ----
+```
+
+模块名 + 偏移恒有；函数名与源码行需要 PDB（`LanternPhotographer.pdb` 默认在
+`build\Release`，与 exe 同目录，静态符号搜索路径就是 exe 目录）。
+**用自己的代码编出来的帧会显示函数名与行号，驱动/系统模块只会显示 `模块+偏移`。**
+
+### 4.2 前 3 帧的阶段日志
+
+崩溃发生在"首帧 Present 之后"，所以帧循环被拆成可对照的阶段，**只在前 3 帧打印**：
+
+```text
+帧 2 阶段：消息泵（PeekMessage/DispatchMessage）
+帧 2 阶段 1/6：游戏更新（输入 + 状态机）
+帧 2 阶段 2/6：ImGui NewFrame
+帧 2 阶段 3/6：GfxDevice::BeginFrame（WaitFence/Reset/清屏）
+  BeginFrame[1]：等待 Fence（frameIndex=1，等待值 0）
+  BeginFrame[1]：Reset 分配器与命令列表
+  BeginFrame[1]：设置 RTV/DSV/视口并清屏
+帧 2 阶段 4/6：场景渲染（根常量 + draw）
+帧 2 阶段 5/6：ImGui Render（HUD + 取景框）
+帧 2 阶段 6/6：GfxDevice::EndFrame（提交/Present/Signal）
+  EndFrame：Close 命令列表 + ExecuteCommandLists
+  EndFrame：Present（vsync=1，frameIndex=1）
+  EndFrame：Present 成功，Signal 帧 Fence
+```
+
+最后一条阶段日志之后的动作就是崩的那一步。
+
+### 4.3 `--no-imgui` 开关
+
+```powershell
+.\build\Release\LanternPhotographer.exe --no-imgui
+```
+
+跳过 `ImGui::CreateContext`、两个后端初始化、以及每帧的 `NewFrame / Render / RenderDrawData`，
+窗口、D3D12 场景、玩法输入全部保留。用来把嫌疑隔离：
+
+- `--no-imgui` 不崩、正常跑 → 问题在 ImGui 路径（描述符堆/字体/后端状态）；
+- `--no-imgui` 也崩 → 问题在我们的 D3D12 帧循环或玩法代码。
+
+### 4.4 v0.1.9 代码审查结论（诚实版）
+
+围绕"第一帧正常、第二帧前后 AV"逐个查了五项，结论如下：
+
+| 检查项 | 结论 |
+|---|---|
+| ImGui DX12 后端是否替我们绑定描述符堆 | **发现的确定问题**：1.91.x 后端的 `ImGui_ImplDX12_RenderDrawData` 里**没有任何 `SetDescriptorHeaps`**（旧版本有），而 `example_win32_directx12` 要求调用方自己绑。我们之前没绑 → `SetGraphicsRootDescriptorTable(1, 字体SRV)` 指向未绑定的堆。**这与截图里"场景正常但 HUD 完全不见"完全吻合**；已修为每帧 `SetDescriptorHeaps(1, &srvHeap)` |
+| ImGui 字体 SRV 是否被场景描述符覆盖 | **排除**：全项目只有 ImGui 调用 `AllocateSrv`，字体用 0 号槽，场景/角色只用根常量，不占 SRV |
+| `WndProc` 的 `GWLP_USERDATA` 在创建/显示阶段是否为空 | **排除**：`WM_NCCREATE` 里就写入，且 `nullptr` 时一律落到 `DefWindowProc`；另外 `ImGui` 消息转发已加 `uiReady_ && GetCurrentContext()` 守卫 |
+| resize 是否在第一帧后意外触发 | **排除**：`WM_SIZE` 只在 `initialized_` 为真时才 `ResizeBuffers`，创建期间的尺寸变化被忽略；日志里也没有 resize 记录 |
+| 每帧描述符堆与根签名切换 | 场景 pass 每次 `BeginFrame` 都重设视口/RT/PSO/根签名；ImGui pass 自己设根签名与 PSO。**堆绑定是唯一缺失的环** |
+
+**但必须说清楚**：以上第 1 条是确定的 API 误用，能解释 HUD 不见，也能解释"驱动在提交非法描述符后崩溃"；
+**我无法证明 `00007FFBB9DA8FBA` 就落在这里**（没有 dump 与模块名）。所以 v0.1.9 的重心是：
+把转储、符号化、阶段日志、`--no-imgui` 做齐，用这些手段**证实或证伪**，而不是宣布已修复。
+
 ## 5. 实测结果
 
 Linux（Debian 13，g++ 14.2.0）实际运行：
@@ -439,6 +512,6 @@ Explore/Aim/Result --P--> Pause --P--> 回到挂起前的状态
 ## 10. 交付说明
 
 - 源码目录：`lantern-photographer/`
-- 压缩包：`lantern-photographer-v0.1.8.zip`（含 `启动游戏.bat`，不包含 `build/` 产物）
+- 压缩包：`lantern-photographer-v0.1.9.zip`（含 `启动游戏.bat`，不包含 `build/` 产物）
 - 按任务要求**没有尝试推送任何仓库**（当前团队仓库地址不可用）。
 - 构建、测试、静态检查的全部命令与真实输出都在本 README 与 `docs/` 中。

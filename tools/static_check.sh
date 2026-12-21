@@ -26,7 +26,7 @@ echo "=================================================================="
 echo
 
 echo "[1/4] 模拟 SDK 语法检查（-fsyntax-only，定义了 _WIN32）"
-for file in Log GfxDevice Pipeline GpuMesh Renderer ImGuiLayer; do
+for file in Log CrashDump GfxDevice Pipeline GpuMesh Renderer ImGuiLayer; do
     if "$CXX" -std=c++17 -fsyntax-only -D_WIN32 \
         -I"$MOCK_DIR" -Ithird_party/imgui -Ithird_party/imgui/backends \
         -Isrc -Isrc/core "$RENDER_DIR/$file.cpp" 2>/tmp/lantern_syntax_$file.log; then
@@ -196,6 +196,7 @@ diag_files = {
     "main.cpp": os.path.join(root, "src", "app", "main.cpp"),
     "Win32App.cpp": os.path.join(root, "src", "app", "Win32App.cpp"),
     "GfxDevice.cpp": os.path.join(root, "src", "render", "d3d12", "GfxDevice.cpp"),
+    "CrashDump.cpp": os.path.join(root, "src", "render", "d3d12", "CrashDump.cpp"),
     "D3D12Common.h": os.path.join(root, "src", "render", "d3d12", "D3D12Common.h"),
 }
 diag_text = {name: read(path) for name, path in diag_files.items()}
@@ -210,7 +211,17 @@ diagnostics = (
     ("Win32App.cpp", "主循环退出：原因=", "缺少退出原因记录"),
     ("GfxDevice.cpp", "GetDeviceRemovedReason", "缺少设备移除诊断"),
     ("D3D12Common.h", "log::HresultFailure", "ThrowIfFailed 没有写日志/弹窗"),
+    ("CrashDump.cpp", "MiniDumpWriteDump", "缺少 minidump 写入"),
+    ("CrashDump.cpp", "StackWalk64", "缺少调用栈符号化"),
+    ("main.cpp", "WriteCrashDump", "崩溃过滤器没有写转储"),
+    ("Win32App.cpp", "noImgui_", "缺少 --no-imgui 支持"),
+    ("Win32App.cpp", "阶段 1/6", "缺少帧阶段日志"),
+    ("GfxDevice.cpp", "BeginFrame[", "缺少 BeginFrame 子阶段日志"),
 )
+# ImGui DX12 后端不绑定描述符堆，必须由调用方在 RenderDrawData 前 SetDescriptorHeaps
+imgui_layer = read(os.path.join(root, "src", "render", "d3d12", "ImGuiLayer.cpp"))
+if "ImGui_ImplDX12_RenderDrawData" in imgui_layer and "SetDescriptorHeaps" not in imgui_layer:
+    failures.append("ImGuiLayer.cpp: 调用 ImGui_ImplDX12_RenderDrawData 前缺少 SetDescriptorHeaps")
 for file_name, keyword, hint in diagnostics:
     if keyword not in diag_text[file_name]:
         failures.append(f"{file_name}: {hint}（未找到 {keyword}）")

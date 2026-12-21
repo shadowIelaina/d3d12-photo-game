@@ -203,9 +203,16 @@ void GfxDevice::WaitForGpu() {
 }
 
 void GfxDevice::BeginFrame() {
+    // 只在前 3 帧打印细阶段，帮助定位"第二帧开始崩"的问题
+    const bool trace = frameTraceCount_ < 3;
     frameIndex_ = swapChain_->GetCurrentBackBufferIndex();
+    if (trace) {
+        log::Info("  BeginFrame[%u]：等待 Fence（frameIndex=%u，等待值 %llu）", frameTraceCount_,
+                  frameIndex_, static_cast<unsigned long long>(frameFenceValues_[frameIndex_]));
+    }
     WaitForFence(frameFenceValues_[frameIndex_]);
 
+    if (trace) log::Info("  BeginFrame[%u]：Reset 分配器与命令列表", frameTraceCount_);
     ThrowIfFailed(allocators_[frameIndex_]->Reset(), "CommandAllocator::Reset");
     ThrowIfFailed(commandList_->Reset(allocators_[frameIndex_].Get(), nullptr),
                   "CommandList::Reset");
@@ -225,9 +232,11 @@ void GfxDevice::BeginFrame() {
     commandList_->RSSetViewports(1, &viewport);
     commandList_->RSSetScissorRects(1, &scissor);
 
+    if (trace) log::Info("  BeginFrame[%u]：设置 RTV/DSV/视口并清屏", frameTraceCount_);
     const float clearColor[4] = {0.055f, 0.065f, 0.085f, 1.0f};
     commandList_->ClearRenderTargetView(rtv, clearColor, 0, nullptr);
     commandList_->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+    ++frameTraceCount_;
 }
 
 void GfxDevice::EndFrame(bool vsync) {
@@ -236,11 +245,14 @@ void GfxDevice::EndFrame(bool vsync) {
         D3D12_RESOURCE_STATE_PRESENT);
     commandList_->ResourceBarrier(1, &barrier);
 
+    const bool trace = frameTraceCount_ <= 3;
+    if (trace) log::Info("  EndFrame：Close 命令列表 + ExecuteCommandLists");
     ThrowIfFailed(commandList_->Close(), "CommandList::Close");
     ID3D12CommandList* lists[] = {commandList_.Get()};
     queue_->ExecuteCommandLists(1, lists);
 
     // Present 是"设备移除"最常暴露的位置，单独检查并记录移除原因
+    if (trace) log::Info("  EndFrame：Present（vsync=%d，frameIndex=%u）", vsync ? 1 : 0, frameIndex_);
     const HRESULT presentHr = swapChain_->Present(vsync ? 1 : 0, 0);
     if (FAILED(presentHr)) {
         const HRESULT reason = device_ ? device_->GetDeviceRemovedReason() : presentHr;
@@ -255,6 +267,7 @@ void GfxDevice::EndFrame(bool vsync) {
         log::ShowMessageBox("渲染中断", text);
         throw std::runtime_error("Present 失败（设备可能已被移除或驱动重置）");
     }
+    if (trace) log::Info("  EndFrame：Present 成功，Signal 帧 Fence");
     // 记录本帧的 Fence 值，下一轮 BeginFrame 会等待复用该分配器
     frameFenceValues_[frameIndex_] = ++fenceValue_;
     ThrowIfFailed(queue_->Signal(fence_.Get(), fenceValue_), "Queue::Signal(Frame)");

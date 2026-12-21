@@ -467,6 +467,8 @@ struct ID3D12CommandList : ID3D12DeviceChild {};
 struct ID3D12GraphicsCommandList : ID3D12CommandList {
     virtual HRESULT Close() = 0;
     virtual HRESULT Reset(ID3D12CommandAllocator* allocator, ID3D12PipelineState* initial) = 0;
+    // 真实签名：void SetDescriptorHeaps(UINT, ID3D12DescriptorHeap* const*)
+    virtual void SetDescriptorHeaps(UINT count, ID3D12DescriptorHeap* const* heaps) = 0;
     virtual void ResourceBarrier(UINT count, const D3D12_RESOURCE_BARRIER* barriers) = 0;
     virtual void OMSetRenderTargets(UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE* rtvs,
                                     BOOL singleHandleToDescriptorRange,

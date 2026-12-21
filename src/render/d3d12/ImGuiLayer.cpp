@@ -152,6 +152,19 @@ void ImGuiLayer::Draw(GameSession& session, const SessionSnapshot& snapshot, Gfx
     DrawOverlay(snapshot);
 
     ImGui::Render();
+
+    // 关键：这一版 ImGui 的 DX12 后端（1.91.x）不再替调用方绑定描述符堆，
+    // 必须由应用自己 SetDescriptorHeaps，否则 SetGraphicsRootDescriptorTable(1, 字体 SRV)
+    // 指向一个没有绑定的堆：字体采样取不到数据 → HUD 整块不显示，
+    // 驱动在后续提交时也可能因为非法描述符而崩在 UMD 里。
+    ID3D12DescriptorHeap* heaps[] = {gfx.SrvHeap()};
+    gfx.CommandList()->SetDescriptorHeaps(1, heaps);
+    if (!heapBindLogged_) {
+        heapBindLogged_ = true;
+        log::Info("ImGui 渲染：已绑定 SRV 描述符堆 %p（1 个堆，含字体 SRV）",
+                  static_cast<void*>(gfx.SrvHeap()));
+    }
+
     ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), gfx.CommandList());
 }
 

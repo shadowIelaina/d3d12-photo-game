@@ -16,7 +16,8 @@ namespace app {
 
 class Win32App {
 public:
-    int Run(HINSTANCE instance, int showCmd);
+    // noImgui = true 时跳过全部 ImGui 初始化与渲染，只保留窗口与场景
+    int Run(HINSTANCE instance, int showCmd, bool noImgui = false);
 
 private:
     static LRESULT CALLBACK StaticWndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
@@ -45,6 +46,7 @@ private:
     bool initialized_ = false;
     bool capturingMouse_ = false;
     bool uiReady_ = false;          // ImGui 上下文就绪后才允许转发窗口消息
+    bool noImgui_ = false;          // --no-imgui：完全跳过 ImGui
     bool firstFrameLogged_ = false; // 首帧只记一次日志
 
     // 退出诊断：原因与退出码最终会写进 lantern.log

@@ -27,6 +27,7 @@ private:
     void DrawOverlay(const SessionSnapshot& snapshot);
 
     bool fontLoaded_ = false;
+    bool heapBindLogged_ = false;
 };
 
 } // namespace gfx

@@ -32,7 +32,9 @@ std::wstring ExecutableDirectory() {
 
 } // namespace
 
-int Win32App::Run(HINSTANCE instance, int showCmd) {
+int Win32App::Run(HINSTANCE instance, int showCmd, bool noImgui) {
+    noImgui_ = noImgui;
+    if (noImgui_) log::Warn("已启用 --no-imgui：跳过全部 ImGui 初始化与渲染（仅窗口 + 场景）");
     log::Info("应用启动：开始创建窗口");
     if (!CreateAppWindow(instance, showCmd)) {
         exitCode_ = 1;
@@ -56,6 +58,8 @@ int Win32App::Run(HINSTANCE instance, int showCmd) {
 
     MSG message{};
     while (running_) {
+        if (frameCount_ < 3) log::Info("帧 %llu 阶段：消息泵（PeekMessage/DispatchMessage）",
+                                       frameCount_ + 1);
         while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
             if (message.message == WM_QUIT) {
                 running_ = false;
@@ -132,11 +136,15 @@ bool Win32App::Initialize() {
     log::Info("窗口客户区尺寸 %ux%u，开始初始化 D3D12", width, height);
 
     gfx_.Init(hwnd_, width, height);
-    if (!ui_.Init(hwnd_, gfx_)) {
-        log::Error("ImGui 层初始化失败");
-        return false;
+    if (noImgui_) {
+        log::Warn("--no-imgui：跳过 ImGui 初始化（uiReady_ 保持 false，WndProc 不转发消息）");
+    } else {
+        if (!ui_.Init(hwnd_, gfx_)) {
+            log::Error("ImGui 层初始化失败");
+            return false;
+        }
+        uiReady_ = true;
     }
-    uiReady_ = true;
 
     const SceneDefinition* scene = FindScene("greybox_01");
     if (scene == nullptr) {
@@ -157,17 +165,33 @@ bool Win32App::Initialize() {
 }
 
 void Win32App::Tick(float dt) {
-    session_->SetAspectRatio(gfx_.Aspect());
+    // 前 3 帧把每个阶段都写进日志：崩溃时最后一条阶段就是元凶
+    const unsigned long long frame = frameCount_ + 1;
+    const bool trace = frame <= 3;
 
-    ui_.NewFrame();
+    if (trace) log::Info("帧 %llu 阶段 1/6：游戏更新（输入 + 状态机）", frame);
+    session_->SetAspectRatio(gfx_.Aspect());
+    if (!noImgui_) {
+        if (trace) log::Info("帧 %llu 阶段 2/6：ImGui NewFrame", frame);
+        ui_.NewFrame();
+    }
     UpdateSessionInput(dt);
     HandleActionKeys();
 
     const SessionSnapshot snapshot = session_->BuildSnapshot();
 
+    if (trace) log::Info("帧 %llu 阶段 3/6：GfxDevice::BeginFrame（WaitFence/Reset/清屏）", frame);
     gfx_.BeginFrame();
+
+    if (trace) log::Info("帧 %llu 阶段 4/6：场景渲染（根常量 + draw）", frame);
     renderer_.DrawScene(gfx_, snapshot, session_->Scene());
-    ui_.Draw(*session_, snapshot, gfx_);
+
+    if (!noImgui_) {
+        if (trace) log::Info("帧 %llu 阶段 5/6：ImGui Render（HUD + 取景框）", frame);
+        ui_.Draw(*session_, snapshot, gfx_);
+    }
+
+    if (trace) log::Info("帧 %llu 阶段 6/6：GfxDevice::EndFrame（提交/Present/Signal）", frame);
     gfx_.EndFrame(true);
 
     // 冻结帧已经真正上屏，才允许状态机离开 Shot
@@ -275,7 +299,7 @@ void Win32App::Shutdown() {
     log::Info("开始清理渲染/UI 资源");
     try {
         renderer_.Shutdown();
-        ui_.Shutdown();
+        if (!noImgui_) ui_.Shutdown();
         gfx_.Shutdown();
         session_.reset();
     } catch (const std::exception& error) {

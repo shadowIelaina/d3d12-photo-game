@@ -6,6 +6,7 @@ bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8): No such fi
 
 [1/4] 模拟 SDK 语法检查（-fsyntax-only，定义了 _WIN32）
   [通过] Log.cpp
+  [通过] CrashDump.cpp
   [通过] GfxDevice.cpp
   [通过] Pipeline.cpp
   [通过] GpuMesh.cpp
@@ -13,7 +14,7 @@ bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8): No such fi
   [通过] ImGuiLayer.cpp
 
 [2/4] 文本规则
-  [通过] 检查了 48 个源码文件
+  [通过] 检查了 51 个源码文件
   [通过] 渲染关键能力齐备：交换链/深度/描述符堆/根签名/PSO/Fence/resize
   [通过] 八步判定顺序正确
   [通过] HLSL 与 C++ 常量一致：FrameCB=36，ObjectCB=24

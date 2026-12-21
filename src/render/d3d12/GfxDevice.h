@@ -91,6 +91,8 @@ private:
     UINT64 frameFenceValues_[kFrameCount] = {0, 0, 0};
     UINT frameIndex_ = 0;
 
+    UINT frameTraceCount_ = 0;  // 只为前 3 帧打印阶段日志
+
     UINT width_ = 0;
     UINT height_ = 0;
 };

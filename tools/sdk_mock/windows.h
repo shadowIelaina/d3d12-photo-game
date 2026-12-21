@@ -6,6 +6,7 @@
 // =============================================================================
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 using HRESULT = long;
 using UINT = unsigned int;
@@ -21,6 +22,8 @@ using BYTE = unsigned char;
 using SIZE_T = std::size_t;
 using FLOAT = float;
 using LONGLONG = long long;
+using DWORD64 = unsigned long long;
+using ULONG64 = unsigned long long;
 
 using HWND = void*;
 using HINSTANCE = void*;
@@ -107,6 +110,37 @@ int MultiByteToWideChar(UINT codePage, DWORD flags, LPCSTR str, int strLength, L
 void GetLocalTime(SYSTEMTIME* time);
 DWORD GetModuleFileNameW(HMODULE module, wchar_t* buffer, DWORD size);
 void OutputDebugStringA(const char* text);
+
+// 崩溃转储 / SEH 相关（真实 SDK 在 windows.h 里）
+struct CONTEXT {
+    DWORD64 Rip;
+    DWORD64 Rbp;
+    DWORD64 Rsp;
+};
+struct EXCEPTION_RECORD {
+    DWORD ExceptionCode;
+    DWORD ExceptionFlags;
+    EXCEPTION_RECORD* ExceptionRecord;
+    void* ExceptionAddress;
+    DWORD NumberParameters;
+};
+struct EXCEPTION_POINTERS {
+    EXCEPTION_RECORD* ExceptionRecord;
+    CONTEXT* ContextRecord;
+};
+
+#define INVALID_HANDLE_VALUE ((HANDLE)(std::intptr_t)-1)
+constexpr DWORD GENERIC_WRITE = 0x40000000;
+constexpr DWORD CREATE_ALWAYS = 2;
+constexpr DWORD FILE_ATTRIBUTE_NORMAL = 0x80;
+
+HANDLE GetCurrentProcess();
+HANDLE GetCurrentThread();
+DWORD GetCurrentThreadId();
+DWORD GetCurrentProcessId();
+HANDLE CreateFileA(const char* path, DWORD access, DWORD share, void* security,
+                   DWORD creation, DWORD flags, HANDLE templateFile);
+#define ZeroMemory(dest, size) memset((dest), 0, (size))
 HANDLE CreateEventW(SECURITY_ATTRIBUTES*, BOOL manualReset, BOOL initialState, const wchar_t* name);
 DWORD WaitForSingleObject(HANDLE, DWORD milliseconds);
 BOOL CloseHandle(HANDLE);

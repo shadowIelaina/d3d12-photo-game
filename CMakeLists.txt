@@ -4,7 +4,7 @@
 #   Linux / Windows：生成纯逻辑测试（不依赖 D3D12）
 # =============================================================================
 cmake_minimum_required(VERSION 3.20)
-project(LanternPhotographer VERSION 0.1.8 LANGUAGES CXX)
+project(LanternPhotographer VERSION 0.1.9 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -82,6 +82,7 @@ if(WIN32)
         src/app/main.cpp
         src/app/Win32App.cpp
         src/render/d3d12/Log.cpp
+        src/render/d3d12/CrashDump.cpp
         src/render/d3d12/GfxDevice.cpp
         src/render/d3d12/Pipeline.cpp
         src/render/d3d12/GpuMesh.cpp
@@ -99,6 +100,7 @@ if(WIN32)
         d3d12
         dxgi
         d3dcompiler
+        dbghelp
         user32
     )
     target_compile_definitions(LanternPhotographer PRIVATE
