@@ -1,0 +1,14 @@
+# 构建产物 / 中间文件
+build/
+out/
+*.obj
+*.o
+*.exe
+*.pdb
+*.ilk
+*.user
+.vs/
+.cache/
+
+# 交付包
+*.zip

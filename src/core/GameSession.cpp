@@ -1,0 +1,247 @@
+// =============================================================================
+// GameSession.cpp —— 玩法总装
+// =============================================================================
+#include "GameSession.h"
+
+#include <cmath>
+#include <cstdio>
+
+namespace lantern {
+
+GameSession::GameSession(const SceneDefinition& scene, const GameConfig& cfg)
+    : scene_(scene), cfg_(cfg) {
+    controller_.SetColliders(BuildColliders(scene_));
+    occluders_ = BuildOccluders(scene_);
+    photoFov_ = cfg_.photoFovDefault;
+
+    actor_.position = scene_.playerStart;
+    actor_.yaw = Deg2Rad(scene_.playerYawDeg);
+    rig_.SnapTo(actor_.position, actor_.yaw, cfg_);
+    camera_ = rig_.camera;
+}
+
+Vec3 GameSession::SubjectCenter() const {
+    return actor_.position + Vec3(0.0f, cfg_.subjectCenterHeight, 0.0f);
+}
+
+bool GameSession::InShootingZone() const {
+    const Vec3 d = actor_.position - scene_.spot.center;
+    const float radius = scene_.spot.radius > 0.0f ? scene_.spot.radius : cfg_.enterAimRadius;
+    return (d.XZ().Length() <= radius);
+}
+
+void GameSession::AimAtSubject() {
+    const Vec3 dir = SubjectCenter() - camera_.position;
+    const float len = dir.Length();
+    if (len < 1e-4f) return;
+    camera_.yaw = YawFromDirection(dir);
+    camera_.pitch = std::asin(Clamp(dir.y / len, -1.0f, 1.0f));
+}
+
+void GameSession::ClampAimCamera() {
+    camera_.position.y = std::max(camera_.position.y, cfg_.minEyeHeight);
+    Vec3 offset = camera_.position - aimAnchor_;
+    const float len = offset.Length();
+    if (len > cfg_.adjustRadius) {
+        camera_.position = aimAnchor_ + offset * (cfg_.adjustRadius / len);
+    }
+}
+
+void GameSession::Update(float dt, const InputState& input) {
+    dt = Clamp(dt, 0.0f, 0.1f);
+    switch (fsm_.State()) {
+        case EGameState::Explore:
+            time_ += dt;
+            UpdateExplore(dt, input);
+            break;
+        case EGameState::Aim:
+            time_ += dt;
+            UpdateAim(dt, input);
+            break;
+        case EGameState::Result:
+            time_ += dt;  // 出分后角色恢复呼吸/摆动，方便观察
+            break;
+        case EGameState::Shot:   // 快门冻结：时间和相机全部停住
+        case EGameState::Pause:  // 暂停：逻辑完全冻结
+        default:
+            break;
+    }
+}
+
+void GameSession::UpdateExplore(float dt, const InputState& input) {
+    const float moveYaw = rig_.yaw;
+    const Vec3 forward(std::sin(moveYaw), 0.0f, std::cos(moveYaw));
+    const Vec3 right(std::cos(moveYaw), 0.0f, -std::sin(moveYaw));
+    Vec3 dir = forward * input.moveForward + right * input.moveRight;
+    const float len = dir.Length();
+    if (len > 1.0f) dir = dir / len;
+
+    if (len > 1e-3f) {
+        controller_.Move(actor_, dir * (cfg_.exploreSpeed * dt), cfg_);
+        const float targetYaw = YawFromDirection(dir);
+        const float delta = WrapAngle(targetYaw - actor_.yaw);
+        actor_.yaw = WrapAngle(actor_.yaw + delta * ExpSmoothFactor(cfg_.turnSmooth, dt));
+    }
+
+    rig_.Update(actor_, input, dt, cfg_);
+    camera_ = rig_.camera;
+}
+
+void GameSession::UpdateAim(float dt, const InputState& input) {
+    camera_.yaw = WrapAngle(camera_.yaw + input.lookYaw);
+    camera_.pitch = Clamp(camera_.pitch + input.lookPitch, Deg2Rad(cfg_.aimPitchMin),
+                          Deg2Rad(cfg_.aimPitchMax));
+
+    if (std::fabs(input.zoomDelta) > 1e-4f) {
+        AdjustFov(input.zoomDelta);
+    }
+
+    const Vec3 forward(std::sin(camera_.yaw), 0.0f, std::cos(camera_.yaw));
+    const Vec3 right(std::cos(camera_.yaw), 0.0f, -std::sin(camera_.yaw));
+    Vec3 dir = right * input.moveRight + forward * input.moveForward +
+               Vec3(0.0f, 1.0f, 0.0f) * input.moveUp;
+    const float len = dir.Length();
+    if (len > 1.0f) dir = dir / len;
+
+    camera_.position += dir * (cfg_.adjustSpeed * dt);
+    ClampAimCamera();
+}
+
+bool GameSession::EnterAim() {
+    if (fsm_.State() != EGameState::Explore) return false;
+    if (!InShootingZone()) return false;
+    if (!fsm_.EnterAim()) return false;
+
+    // 进入点 = 当前弹簧臂机位，之后 6 米活动范围都以此为中心
+    aimAnchor_ = camera_.position;
+    camera_.fovY = photoFov_;
+    // 角色转身面向镜头"摆拍"，玩家需要自己绕到 3/4 侧前方
+    const Vec3 toCamera = camera_.position - actor_.position;
+    actor_.yaw = YawFromDirection(Vec3(toCamera.x, 0.0f, toCamera.z));
+    AimAtSubject();
+    return true;
+}
+
+bool GameSession::Shutter() {
+    if (!fsm_.Shutter()) return false;
+
+    shot_.camera = camera_;
+    shot_.actor = actor_;
+    shot_.time = time_;
+    result_ = EvaluatePhoto(BuildJudgeInput(), cfg_);
+    hasResult_ = true;
+    freezeFrames_ = 0;
+    return true;
+}
+
+void GameSession::NotifyFrameRendered() {
+    if (fsm_.State() != EGameState::Shot) return;
+    ++freezeFrames_;
+    if (freezeFrames_ >= std::max(1, cfg_.shotFreezeFrames)) {
+        fsm_.FinishShot();
+    }
+}
+
+bool GameSession::Retake() {
+    if (fsm_.State() != EGameState::Result) return false;
+    if (!fsm_.Retake()) return false;
+
+    // 机位与朝向原样保留：直接恢复快门瞬间的相机/角色姿态
+    camera_ = shot_.camera;
+    actor_ = shot_.actor;
+    photoFov_ = shot_.camera.fovY;
+    time_ = shot_.time;
+    hasResult_ = false;
+    freezeFrames_ = 0;
+    return true;
+}
+
+bool GameSession::ReturnToExplore() {
+    if (fsm_.State() != EGameState::Aim && fsm_.State() != EGameState::Result) return false;
+    if (!fsm_.ReturnToExplore()) return false;
+
+    hasResult_ = false;
+    camera_.fovY = cfg_.exploreFov;
+    rig_.SnapTo(actor_.position, actor_.yaw, cfg_);
+    camera_ = rig_.camera;
+    return true;
+}
+
+bool GameSession::TogglePause() {
+    return fsm_.TogglePause();
+}
+
+bool GameSession::AdjustFov(float deltaDegrees) {
+    if (fsm_.State() != EGameState::Aim) return false;
+    const float before = camera_.fovY;
+    camera_.fovY = Clamp(camera_.fovY + deltaDegrees, cfg_.photoFovMin, cfg_.photoFovMax);
+    photoFov_ = camera_.fovY;
+    return std::fabs(camera_.fovY - before) > 1e-5f;
+}
+
+void GameSession::SetAspectRatio(float aspect) {
+    aspect_ = Clamp(aspect, 0.5f, 3.0f);
+}
+
+void GameSession::SetPlayerPosition(const Vec3& position, float yaw) {
+    actor_.position = position;
+    actor_.position.y = 0.0f;
+    actor_.yaw = yaw;
+    rig_.SnapTo(actor_.position, actor_.yaw, cfg_);
+    camera_ = rig_.camera;
+}
+
+JudgeInput GameSession::BuildJudgeInput() const {
+    JudgeInput input;
+    input.camera = camera_;
+    input.aspectRatio = aspect_;
+    input.nearZ = cfg_.judgeNearPlane;
+    input.farZ = cfg_.judgeFarPlane;
+    input.subjectCenter = SubjectCenter();
+    input.subjectExtents = cfg_.subjectHalfExtents;
+    input.subjectYaw = actor_.yaw;
+    input.timeSeconds = time_;
+    input.occluders = occluders_;
+    return input;
+}
+
+SessionSnapshot GameSession::BuildSnapshot() const {
+    SessionSnapshot snap;
+    snap.state = fsm_.State();
+    snap.camera = camera_;
+    snap.actorPosition = actor_.position;
+    snap.actorYaw = actor_.yaw;
+    snap.inZone = InShootingZone();
+    snap.frozen = (snap.state == EGameState::Shot || snap.state == EGameState::Pause);
+    snap.canEnterPhoto = (snap.state == EGameState::Explore && snap.inZone);
+    snap.fov = camera_.fovY;
+    snap.aspect = aspect_;
+    snap.time = time_;
+    snap.aimAnchorDistance = (camera_.position - aimAnchor_).Length();
+    snap.bars = ComputeLiveBars(BuildJudgeInput(), cfg_);
+    snap.hasResult = hasResult_ && snap.state == EGameState::Result;
+    snap.result = result_;
+
+    switch (snap.state) {
+        case EGameState::Explore:
+            snap.hint = snap.inZone
+                            ? "已站上定点机位：按 F 进入拍照模式"
+                            : "走到地面光圈中央（灰盒里的固定拍摄点），站定后按 F";
+            break;
+        case EGameState::Aim:
+            snap.hint = "鼠标取景 · WASD 微调（0.8 m/s，6 米内）· 滚轮变焦 · 空格快门 · Esc 返回";
+            break;
+        case EGameState::Shot:
+            snap.hint = "快门已按下：冻结这一帧";
+            break;
+        case EGameState::Result:
+            snap.hint = result_.success ? "按 R 重拍，或按 Esc 返回探索" : result_.summary;
+            break;
+        case EGameState::Pause:
+            snap.hint = "已暂停：按 P 继续";
+            break;
+    }
+    return snap;
+}
+
+} // namespace lantern
