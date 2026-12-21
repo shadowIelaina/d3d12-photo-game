@@ -50,6 +50,10 @@ using WNDPROC = LRESULT (*)(HWND, UINT, WPARAM, LPARAM);
 struct GUID {
     unsigned int data[4];
 };
+struct LUID {
+    DWORD LowPart;
+    LONG HighPart;
+};
 using IID = GUID;
 using REFIID = const IID&;
 
@@ -75,7 +79,34 @@ union LARGE_INTEGER {
 struct SECURITY_ATTRIBUTES;
 
 // 渲染层用到的少量 Win32 API
+using LPCSTR = const char*;
+using LPCWSTR = const wchar_t*;
+using LPSTR = char*;
+constexpr UINT CP_ACP = 0;
+constexpr UINT CP_UTF8 = 65001;
+constexpr UINT MB_TOPMOST = 0x40000;
+constexpr UINT MB_SETFOREGROUND = 0x10000;
+
+struct SYSTEMTIME {
+    WORD wYear;
+    WORD wMonth;
+    WORD wDayOfWeek;
+    WORD wDay;
+    WORD wHour;
+    WORD wMinute;
+    WORD wSecond;
+    WORD wMilliseconds;
+};
+
 int MessageBoxA(HWND, const char* text, const char* caption, UINT type);
+int MessageBoxW(HWND, LPCWSTR text, LPCWSTR caption, UINT type);
+int WideCharToMultiByte(UINT codePage, DWORD flags, LPCWSTR str, int strLength, LPSTR buffer,
+                        int bufferLength, LPCSTR defaultChar, int* usedDefaultChar);
+int MultiByteToWideChar(UINT codePage, DWORD flags, LPCSTR str, int strLength, LPCWSTR buffer,
+                        int bufferLength);
+void GetLocalTime(SYSTEMTIME* time);
+DWORD GetModuleFileNameW(HMODULE module, wchar_t* buffer, DWORD size);
+void OutputDebugStringA(const char* text);
 HANDLE CreateEventW(SECURITY_ATTRIBUTES*, BOOL manualReset, BOOL initialState, const wchar_t* name);
 DWORD WaitForSingleObject(HANDLE, DWORD milliseconds);
 BOOL CloseHandle(HANDLE);

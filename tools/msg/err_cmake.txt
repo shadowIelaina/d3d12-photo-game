@@ -1,0 +1,6 @@
+
+[错误] 没有找到可用的 CMake。
+已检查 VS2022 或 Build Tools 2022 自带的 CMake，也检查了系统 PATH。
+请在 Visual Studio Installer 中勾选「C++ CMake 工具」。
+或单独安装 CMake 3.20 或更高版本，并加入系统 PATH。
+下载地址 https://cmake.org/download/

@@ -11,13 +11,19 @@ namespace gfx {
 void GfxDevice::Init(HWND hwnd, UINT width, UINT height) {
     width_ = width;
     height_ = height;
+    log::Info("初始化图形设备：窗口尺寸 %ux%u", width, height);
 
 #if defined(_DEBUG)
     // 调试层：仅 Debug 构建启用，Release 不要求安装 Graphics Tools
     ComPtr<ID3D12Debug> debugController;
     if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debugController)))) {
         debugController->EnableDebugLayer();
+        log::Info("D3D12 调试层已启用");
+    } else {
+        log::Warn("D3D12 调试层不可用（Release 运行正常，忽略）");
     }
+#else
+    log::Info("Release 构建：未启用 D3D12 调试层");
 #endif
 
     CreateFactoryAndDevice();
@@ -29,6 +35,7 @@ void GfxDevice::Init(HWND hwnd, UINT width, UINT height) {
     CreateFence();
 
     frameIndex_ = swapChain_->GetCurrentBackBufferIndex();
+    log::Info("图形设备初始化完成，当前后台缓冲索引 %u", frameIndex_);
 }
 
 void GfxDevice::CreateFactoryAndDevice() {
@@ -42,6 +49,21 @@ void GfxDevice::CreateFactoryAndDevice() {
     // 默认适配器即可；如需指定独显可改用 EnumAdapterByGpuPreference
     ThrowIfFailed(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device_)),
                   "D3D12CreateDevice");
+    log::Info("DXGI 工厂与 D3D12 设备创建成功（Feature Level 11_0）");
+
+    // 记录显卡型号，便于判断"驱动不支持"类问题
+    ComPtr<IDXGIAdapter1> adapter;
+    if (SUCCEEDED(factory_->EnumAdapters1(0, adapter.GetAddressOf())) && adapter) {
+        DXGI_ADAPTER_DESC1 desc{};
+        if (SUCCEEDED(adapter->GetDesc1(&desc))) {
+            char name[256] = {0};
+            WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, name, sizeof(name), nullptr,
+                                nullptr);
+            log::Info("显卡：%s，显存 %llu MB，VendorId 0x%04X", name,
+                      static_cast<unsigned long long>(desc.DedicatedVideoMemory / (1024ull * 1024ull)),
+                      static_cast<unsigned int>(desc.VendorId));
+        }
+    }
 }
 
 void GfxDevice::CreateCommandObjects() {
@@ -64,6 +86,7 @@ void GfxDevice::CreateCommandObjects() {
                                              IID_PPV_ARGS(&commandList_)),
                   "CreateCommandList");
     ThrowIfFailed(commandList_->Close(), "CommandList::Close");
+    log::Info("命令队列/分配器/命令列表创建成功（%u 帧飞行）", kFrameCount);
 }
 
 void GfxDevice::CreateSwapChain(HWND hwnd) {
@@ -88,6 +111,7 @@ void GfxDevice::CreateSwapChain(HWND hwnd) {
     ThrowIfFailed(factory_->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER),
                   "MakeWindowAssociation");
     ThrowIfFailed(swapChain1.As(&swapChain_), "QueryInterface IDXGISwapChain4");
+    log::Info("交换链创建成功：%ux%u，%u 个缓冲，FLIP_DISCARD", width_, height_, kFrameCount);
 }
 
 void GfxDevice::CreateDescriptorHeaps() {
@@ -118,6 +142,7 @@ void GfxDevice::CreateDescriptorHeaps() {
                   "CreateDescriptorHeap(SRV)");
     srvDescriptorSize_ =
         device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    log::Info("描述符堆创建成功：RTV×%u / DSV×1 / SRV×%u", kFrameCount, kSrvHeapSize);
 }
 
 void GfxDevice::CreateRenderTargets() {
@@ -128,6 +153,7 @@ void GfxDevice::CreateRenderTargets() {
         device_->CreateRenderTargetView(renderTargets_[i].Get(), nullptr, handle);
         handle.ptr += rtvDescriptorSize_;
     }
+    log::Info("后台缓冲 RTV 创建成功：%u 张", kFrameCount);
 }
 
 void GfxDevice::CreateDepthBuffer() {
@@ -149,6 +175,7 @@ void GfxDevice::CreateDepthBuffer() {
     dsvDesc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
     dsvDesc.Flags = D3D12_DSV_FLAG_NONE;
     device_->CreateDepthStencilView(depthBuffer_.Get(), &dsvDesc, dsvHandle_);
+    log::Info("深度缓冲创建成功：%ux%u D32_FLOAT", width_, height_);
 }
 
 void GfxDevice::CreateFence() {
@@ -213,8 +240,21 @@ void GfxDevice::EndFrame(bool vsync) {
     ID3D12CommandList* lists[] = {commandList_.Get()};
     queue_->ExecuteCommandLists(1, lists);
 
-    ThrowIfFailed(swapChain_->Present(vsync ? 1 : 0, 0), "SwapChain::Present");
-
+    // Present 是"设备移除"最常暴露的位置，单独检查并记录移除原因
+    const HRESULT presentHr = swapChain_->Present(vsync ? 1 : 0, 0);
+    if (FAILED(presentHr)) {
+        const HRESULT reason = device_ ? device_->GetDeviceRemovedReason() : presentHr;
+        log::Error("Present 失败：%s；设备移除原因：%s",
+                   log::FormatHresult(presentHr).c_str(),
+                   log::FormatHresult(reason).c_str());
+        std::string text = "Present 失败：\n";
+        text += log::FormatHresult(presentHr);
+        text += "\n设备移除原因：";
+        text += log::FormatHresult(reason);
+        text += "\n\n详细信息见 exe 同目录的 lantern.log。";
+        log::ShowMessageBox("渲染中断", text);
+        throw std::runtime_error("Present 失败（设备可能已被移除或驱动重置）");
+    }
     // 记录本帧的 Fence 值，下一轮 BeginFrame 会等待复用该分配器
     frameFenceValues_[frameIndex_] = ++fenceValue_;
     ThrowIfFailed(queue_->Signal(fence_.Get(), fenceValue_), "Queue::Signal(Frame)");
@@ -269,6 +309,7 @@ GfxDevice::SrvAllocation GfxDevice::AllocateSrv() {
 
 void GfxDevice::Shutdown() {
     if (!device_) return;
+    log::Info("开始释放图形资源");
     WaitForGpu();
 
     if (swapChain_) {
@@ -291,6 +332,7 @@ void GfxDevice::Shutdown() {
     queue_.Reset();
     device_.Reset();
     factory_.Reset();
+    log::Info("图形资源释放完成");
 }
 
 } // namespace gfx

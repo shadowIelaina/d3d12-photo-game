@@ -50,6 +50,7 @@ void Bar(const char* label, float value, const ImVec4& color) {
 } // namespace
 
 bool ImGuiLayer::Init(HWND hwnd, GfxDevice& gfx) {
+    log::Info("ImGui 初始化：创建上下文");
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
 
@@ -60,7 +61,11 @@ bool ImGuiLayer::Init(HWND hwnd, GfxDevice& gfx) {
     LoadFonts();
     ApplyStyle();
 
-    if (!ImGui_ImplWin32_Init(hwnd)) return false;
+    if (!ImGui_ImplWin32_Init(hwnd)) {
+        log::Error("ImGui Win32 后端初始化失败");
+        log::ShowMessageBox("ImGui 初始化失败", "ImGui_ImplWin32_Init 返回失败。\n详细信息见 lantern.log。");
+        return false;
+    }
 
     ImGui_ImplDX12_InitInfo info{};
     info.Device = gfx.Device();
@@ -72,8 +77,13 @@ bool ImGuiLayer::Init(HWND hwnd, GfxDevice& gfx) {
     info.SrvDescriptorHeap = gfx.SrvHeap();
     info.SrvDescriptorAllocFn = &SrvDescriptorAlloc;
     info.SrvDescriptorFreeFn = &SrvDescriptorFree;
-    if (!ImGui_ImplDX12_Init(&info)) return false;
+    if (!ImGui_ImplDX12_Init(&info)) {
+        log::Error("ImGui DX12 后端初始化失败");
+        log::ShowMessageBox("ImGui 初始化失败", "ImGui_ImplDX12_Init 返回失败。\n详细信息见 lantern.log。");
+        return false;
+    }
 
+    log::Info("ImGui 初始化完成（中文字体：%s）", fontLoaded_ ? "已加载" : "未找到，使用默认字体");
     return true;
 }
 
@@ -94,11 +104,13 @@ void ImGuiLayer::LoadFonts() {
                                          io.Fonts->GetGlyphRangesChineseSimplifiedCommon()) !=
             nullptr) {
             fontLoaded_ = true;
+            log::Info("中文字体加载成功：%s", path);
             return;
         }
     }
     io.Fonts->AddFontDefault();
     fontLoaded_ = false;
+    log::Warn("未找到可用的中文字体，回退默认字体（HUD 中文可能显示为方块）");
 }
 
 void ImGuiLayer::ApplyStyle() {

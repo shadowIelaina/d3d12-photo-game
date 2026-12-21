@@ -33,8 +33,23 @@ std::wstring ExecutableDirectory() {
 } // namespace
 
 int Win32App::Run(HINSTANCE instance, int showCmd) {
-    if (!CreateAppWindow(instance, showCmd)) return 1;
-    if (!Initialize()) return 2;
+    log::Info("应用启动：开始创建窗口");
+    if (!CreateAppWindow(instance, showCmd)) {
+        exitCode_ = 1;
+        exitReason_ = "窗口创建失败";
+        log::Error("窗口创建失败（RegisterClassExW 或 CreateWindowExW 返回失败）");
+        log::ShowMessageBox("启动失败", "无法创建游戏窗口。\n详细信息见 exe 同目录的 lantern.log。");
+        log::Info("主循环未进入：原因=%s，退出码=%d", exitReason_.c_str(), exitCode_);
+        return exitCode_;
+    }
+
+    if (!Initialize()) {
+        exitCode_ = 2;
+        exitReason_ = "初始化失败（具体步骤见日志中最后一条 ERROR）";
+        log::Error("初始化失败，退出码 %d", exitCode_);
+        log::Info("主循环未进入：原因=%s，退出码=%d", exitReason_.c_str(), exitCode_);
+        return exitCode_;
+    }
 
     QueryPerformanceFrequency(&frequency_);
     QueryPerformanceCounter(&lastTick_);
@@ -44,6 +59,9 @@ int Win32App::Run(HINSTANCE instance, int showCmd) {
         while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
             if (message.message == WM_QUIT) {
                 running_ = false;
+                exitReason_ = "WM_QUIT（窗口关闭）";
+                exitCode_ = static_cast<int>(message.wParam);
+                log::Info("收到 WM_QUIT，退出码 %d", exitCode_);
                 break;
             }
             TranslateMessage(&message);
@@ -62,11 +80,24 @@ int Win32App::Run(HINSTANCE instance, int showCmd) {
         lastTick_ = now;
         dt = Clamp(dt, 0.0f, 0.1f);
 
-        Tick(dt);
+        try {
+            Tick(dt);
+        } catch (const std::exception& error) {
+            // 渲染/玩法层抛出的异常不再让窗口默默消失：先落日志、再弹窗、再按退出码结束
+            exitReason_ = "渲染循环异常";
+            exitCode_ = 6;
+            log::Error("渲染循环异常：%s", error.what());
+            log::ShowMessageBox("运行中断", std::string("渲染循环出错：\n") + error.what() +
+                                                  "\n\n详细信息见 lantern.log。");
+            running_ = false;
+            break;
+        }
     }
 
+    log::Info("主循环退出：原因=%s，退出码=%d，累计帧数 %llu", exitReason_.c_str(), exitCode_,
+              frameCount_);
     Shutdown();
-    return 0;
+    return exitCode_;
 }
 
 bool Win32App::CreateAppWindow(HINSTANCE instance, int showCmd) {
@@ -98,22 +129,30 @@ bool Win32App::Initialize() {
     GetClientRect(hwnd_, &client);
     const UINT width = static_cast<UINT>(client.right - client.left);
     const UINT height = static_cast<UINT>(client.bottom - client.top);
+    log::Info("窗口客户区尺寸 %ux%u，开始初始化 D3D12", width, height);
 
     gfx_.Init(hwnd_, width, height);
-    if (!ui_.Init(hwnd_, gfx_)) return false;
+    if (!ui_.Init(hwnd_, gfx_)) {
+        log::Error("ImGui 层初始化失败");
+        return false;
+    }
+    uiReady_ = true;
 
     const SceneDefinition* scene = FindScene("greybox_01");
     if (scene == nullptr) {
-        MessageBoxW(hwnd_, L"找不到内置灰盒场景 greybox_01", L"启动失败", MB_OK | MB_ICONERROR);
+        log::Error("找不到内置灰盒场景 greybox_01");
+        log::ShowMessageBox("启动失败", "找不到内置灰盒场景 greybox_01。\n详细信息见 lantern.log。");
         return false;
     }
     session_ = std::make_unique<GameSession>(*scene);
     session_->SetAspectRatio(gfx_.Aspect());
 
     const std::wstring shaderPath = ExecutableDirectory() + L"\\shaders\\Scene.hlsl";
+    log::Info("着色器文件：shaders\\Scene.hlsl（exe 同级目录）");
     renderer_.Init(gfx_, *scene, shaderPath);
 
     initialized_ = true;
+    log::Info("初始化全部完成，进入主循环");
     return true;
 }
 
@@ -133,6 +172,18 @@ void Win32App::Tick(float dt) {
 
     // 冻结帧已经真正上屏，才允许状态机离开 Shot
     session_->NotifyFrameRendered();
+
+    ++frameCount_;
+    if (!firstFrameLogged_) {
+        firstFrameLogged_ = true;
+        log::Info("首帧已上屏（窗口应该已经出画）");
+    } else if (frameCount_ % 60 == 0) {
+        const CameraState& camera = snapshot.camera;
+        log::Heartbeat("心跳：第 %llu 帧，状态 %s，dt=%.2f ms，FPS≈%.1f，相机(%.2f, %.2f, %.2f)",
+                       frameCount_, StateLabel(snapshot.state), dt * 1000.0f,
+                       dt > 0.0f ? 1.0f / dt : 0.0f, camera.position.x, camera.position.y,
+                       camera.position.z);
+    }
 }
 
 void Win32App::UpdateSessionInput(float dt) {
@@ -221,11 +272,19 @@ void Win32App::Shutdown() {
     if (!initialized_) {
         return;
     }
-    renderer_.Shutdown();
-    ui_.Shutdown();
-    gfx_.Shutdown();
-    session_.reset();
+    log::Info("开始清理渲染/UI 资源");
+    try {
+        renderer_.Shutdown();
+        ui_.Shutdown();
+        gfx_.Shutdown();
+        session_.reset();
+    } catch (const std::exception& error) {
+        // 清理阶段出错不应该掩盖真正的退出原因，只记录
+        log::Error("清理阶段异常（已忽略）：%s", error.what());
+    }
+    uiReady_ = false;
     initialized_ = false;
+    log::Info("资源清理完成");
 }
 
 LRESULT CALLBACK Win32App::StaticWndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
@@ -245,8 +304,9 @@ LRESULT CALLBACK Win32App::StaticWndProc(HWND hwnd, UINT message, WPARAM wParam,
 }
 
 LRESULT Win32App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
-    if (ImGui_ImplWin32_WndProcHandler(hwnd, message, wParam, lParam)) {
-        // ImGui 已消费该消息，但我们仍需要处理窗口大小/滚轮/销毁
+    // ImGui 上下文还没建好时不能把窗口消息转发给后端：后端会访问空的 io 上下文而崩溃
+    if (uiReady_ && ImGui::GetCurrentContext() != nullptr) {
+        ImGui_ImplWin32_WndProcHandler(hwnd, message, wParam, lParam);
     }
 
     switch (message) {
@@ -255,6 +315,7 @@ LRESULT Win32App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
             const UINT height = HIWORD(lParam);
             minimized_ = (wParam == SIZE_MINIMIZED) || width == 0 || height == 0;
             if (!minimized_ && initialized_) {
+                log::Info("窗口尺寸变化：%ux%u", width, height);
                 gfx_.Resize(width, height);
                 if (session_) session_->SetAspectRatio(gfx_.Aspect());
             }
@@ -282,7 +343,9 @@ LRESULT Win32App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
         }
         case WM_DESTROY: {
             running_ = false;
-            PostQuitMessage(0);
+            if (exitReason_ == "未设置") exitReason_ = "WM_DESTROY（窗口被销毁）";
+            log::Info("窗口销毁消息 WM_DESTROY");
+            PostQuitMessage(exitCode_);
             return 0;
         }
         default:

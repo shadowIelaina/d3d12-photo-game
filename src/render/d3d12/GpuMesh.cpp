@@ -56,6 +56,9 @@ void GpuMesh::Create(ID3D12Device* device, const ProceduralMesh& mesh) {
     indexView.Format = DXGI_FORMAT_R32_UINT;
 
     indexCount = static_cast<UINT>(mesh.indices.size());
+    log::Info("网格上传成功：%s，%llu 顶点 / %u 索引，约 %llu KB", mesh.name.c_str(),
+              static_cast<unsigned long long>(mesh.vertices.size()), indexCount,
+              static_cast<unsigned long long>((vertexBytes + indexBytes) / 1024ull));
 }
 
 } // namespace gfx

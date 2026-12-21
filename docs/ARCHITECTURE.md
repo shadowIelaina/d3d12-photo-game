@@ -46,7 +46,7 @@
 
 ### ADR-3：玩法核心用自研最小数学库
 
-- **选择**：`src/core/Math.h`：`Vec2/Vec3/Mat4/Aabb`，行主序 + 行向量约定。
+- **选择**：`src/core/LanternMath.h`：`Vec2/Vec3/Mat4/Aabb`，行主序 + 行向量约定。
 - **理由**：DirectXMath 是 Windows 头文件，若核心层依赖它，Linux 测试就无法编译；
   玩法只需要向量、矩阵、AABB 求交，自研约 300 行足够。
 - **备选**：glm（跨平台）。缺点是多一个第三方依赖，且矩阵约定需要额外对齐。
@@ -168,7 +168,7 @@ back buffer 对应的上一轮 GPU 工作完成，避免 CPU 跑飞。
 | `Landmark` | `core/SceneTypes.h` | 带颜色 AABB，同时是碰撞体与遮挡体 |
 | `ShootingSpot` | `core/SceneTypes.h` | 定点机位光圈中心与半径 |
 | `CharacterState` | `core/CharacterController.h` | 角色位置与朝向（无骨骼，姿态由着色器摆动） |
-| `CameraState` | `core/Math.h` | 位置/偏航/俯仰/FOV，探索与拍照共用 |
+| `CameraState` | `core/LanternMath.h` | 位置/偏航/俯仰/FOV，探索与拍照共用 |
 | `JudgeInput` | `core/PhotoJudge.h` | 一次判定的完整输入（相机、主体、时间、遮挡体） |
 | `JudgeResult` | `core/PhotoTypes.h` | 八步明细、四条进度条、分数、星级、提示 |
 | `SessionSnapshot` | `core/PhotoTypes.h` | 渲染/HUD 的只读帧快照 |

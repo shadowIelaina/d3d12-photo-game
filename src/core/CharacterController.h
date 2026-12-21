@@ -7,7 +7,7 @@
 #include <vector>
 
 #include "GameConfig.h"
-#include "Math.h"
+#include "LanternMath.h"
 
 namespace lantern {
 

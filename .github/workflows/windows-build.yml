@@ -1,0 +1,93 @@
+name: Windows Build
+
+# 目的：每次 push 都在真实 Windows + MSVC 上编译一次并跑纯逻辑测试，
+# 避免把"Linux 静态检查通过、Windows 编译不过"的包交出去。
+#   - 用 VS2022 生成器 + Release 构建全部目标（含 LanternPhotographer.exe）
+#   - 构建后运行 lantern_logic_tests.exe，非零退出码直接让 CI 变红
+#   - 构建日志与测试输出以 artifact 上传，失败时便于排查
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 定位工程目录（CMakeLists.txt）
+        shell: pwsh
+        run: |
+          $root = $env:GITHUB_WORKSPACE
+          $dir = $root
+          if (-not (Test-Path (Join-Path $root "CMakeLists.txt"))) {
+            $found = Get-ChildItem -Path $root -Recurse -Depth 2 -Filter CMakeLists.txt -File |
+              Where-Object { $_.FullName -notmatch '\\build\\' -and $_.FullName -notmatch '\\third_party\\' } |
+              Select-Object -First 1
+            if (-not $found) { throw "找不到 CMakeLists.txt，无法配置工程" }
+            $dir = $found.Directory.FullName
+          }
+          "PROJECT_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "工程目录：$dir"
+
+      - name: 检查工具链
+        shell: pwsh
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          cmake --version
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          if (Test-Path $vswhere) {
+            & $vswhere -latest -products * -version "[17.0,18.0)" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          }
+          Write-Host "IMAGE: $env:ImageOS"
+
+      - name: 配置（VS2022 生成器，x64）
+        shell: pwsh
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 2>&1 | Tee-Object -FilePath configure.log
+          if ($LASTEXITCODE -ne 0) { throw "CMake 配置失败，退出码 $LASTEXITCODE" }
+
+      - name: 构建（Release，全部目标）
+        shell: pwsh
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          cmake --build build --config Release --parallel 2>&1 | Tee-Object -FilePath build.log
+          if ($LASTEXITCODE -ne 0) { throw "构建失败，退出码 $LASTEXITCODE" }
+
+          $exe = Join-Path (Resolve-Path build\Release) "LanternPhotographer.exe"
+          if (-not (Test-Path $exe)) { throw "构建成功但没有找到 $exe" }
+          $size = (Get-Item $exe).Length
+          Write-Host "可执行文件：$exe（$size 字节）"
+          if (-not (Test-Path (Join-Path (Split-Path $exe) "shaders\Scene.hlsl"))) {
+            throw "缺少 shaders\Scene.hlsl（CMake 的 POST_BUILD 复制没生效）"
+          }
+
+      - name: 运行纯逻辑测试（失败即红）
+        shell: pwsh
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          $exe = Get-ChildItem -Path build -Recurse -Filter lantern_logic_tests.exe -File | Select-Object -First 1
+          if (-not $exe) { throw "找不到 lantern_logic_tests.exe" }
+          Write-Host "测试程序：$($exe.FullName)"
+          & $exe.FullName 2>&1 | Tee-Object -FilePath test_output.txt
+          $code = $LASTEXITCODE
+          Write-Host "测试退出码：$code"
+          if ($code -ne 0) { throw "逻辑测试失败，退出码 $code" }
+
+      - name: 上传构建日志与测试输出
+        # always()：成功时留测试输出，失败时留构建日志，便于排查
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-build-logs
+          path: |
+            ${{ env.PROJECT_DIR }}/configure.log
+            ${{ env.PROJECT_DIR }}/build.log
+            ${{ env.PROJECT_DIR }}/test_output.txt
+          if-no-files-found: warn
+          retention-days: 14

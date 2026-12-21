@@ -17,8 +17,20 @@ namespace {
 
 using lantern::MeshVertex;
 
-ComPtr<ID3DBlob> CompileShader(const std::wstring& path, const wchar_t* entryPoint,
-                               const wchar_t* target) {
+// 宽字符路径转当前 ANSI 代码页，仅用于错误提示里显示路径
+std::string NarrowPath(const std::wstring& wide) {
+    if (wide.empty()) return std::string();
+    const int length = static_cast<int>(wide.size());
+    const int size = WideCharToMultiByte(CP_ACP, 0, wide.c_str(), length, nullptr, 0, nullptr,
+                                         nullptr);
+    if (size <= 0) return std::string();
+    std::string out(static_cast<size_t>(size), '\0');
+    WideCharToMultiByte(CP_ACP, 0, wide.c_str(), length, out.data(), size, nullptr, nullptr);
+    return out;
+}
+
+ComPtr<ID3DBlob> CompileShader(const std::wstring& path, const char* entryPoint,
+                               const char* target) {
     UINT flags = D3DCOMPILE_ENABLE_STRICTNESS;
 #if defined(_DEBUG)
     flags |= D3DCOMPILE_DEBUG | D3DCOMPILE_SKIP_OPTIMIZATION;
@@ -28,21 +40,36 @@ ComPtr<ID3DBlob> CompileShader(const std::wstring& path, const wchar_t* entryPoi
 
     ComPtr<ID3DBlob> blob;
     ComPtr<ID3DBlob> errors;
+    log::Info("编译着色器：%s 入口=%s profile=%s", NarrowPath(path).c_str(), entryPoint, target);
+    // 注意参数类型：文件名是 LPCWSTR（宽），入口点和 profile 是 LPCSTR（窄），
+    // 两者不能混用，否则 MSVC 会报 C2664。
     const HRESULT hr = D3DCompileFromFile(path.c_str(), nullptr,
                                           D3D_COMPILE_STANDARD_FILE_INCLUDE, entryPoint, target,
                                           flags, 0, blob.GetAddressOf(),
                                           errors.GetAddressOf());
     if (FAILED(hr)) {
-        std::string message = "着色器编译失败：";
+        std::string message = "着色器编译失败（";
+        message += target;
+        message += "）：";
         if (errors) {
             message.append(static_cast<const char*>(errors->GetBufferPointer()),
                            errors->GetBufferSize());
         }
         message.append("\n路径：");
-        for (wchar_t ch : path) message.push_back(static_cast<char>(ch));
-        MessageBoxA(nullptr, message.c_str(), "着色器错误", MB_OK | MB_ICONERROR);
+        message.append(NarrowPath(path));
+        log::Error("着色器编译失败：profile=%s，HRESULT=%s，路径=%s", target,
+                   log::FormatHresult(hr).c_str(), NarrowPath(path).c_str());
+        if (errors) {
+            // D3D 编译器输出不一定以 \0 结尾，按长度截断打印
+            const std::string detail(static_cast<const char*>(errors->GetBufferPointer()),
+                                     errors->GetBufferSize());
+            log::Error("编译器输出：%s", detail.c_str());
+        }
+        log::ShowMessageBox("着色器错误", message);
         throw std::runtime_error(message);
     }
+    log::Info("着色器编译成功：%s，字节数 %llu", target,
+              static_cast<unsigned long long>(blob->GetBufferSize()));
     return blob;
 }
 
@@ -110,11 +137,14 @@ void Pipeline::CreateRootSignature(ID3D12Device* device) {
                                               signature->GetBufferSize(),
                                               IID_PPV_ARGS(&rootSignature_)),
                   "CreateRootSignature");
+    log::Info("根签名创建成功：b0=%u 个 float，b1=%u 个 float", kFrameConstantCount,
+              kObjectConstantCount);
 }
 
 void Pipeline::CreatePipeline(ID3D12Device* device, const std::wstring& shaderPath) {
-    ComPtr<ID3DBlob> vs = CompileShader(shaderPath, L"VSMain", L"vs_5_0");
-    ComPtr<ID3DBlob> ps = CompileShader(shaderPath, L"PSMain", L"ps_5_0");
+    // 入口点与 profile 都是窄字符串（LPCSTR），Shader Model 5.1 是 D3D12 的常规选择
+    ComPtr<ID3DBlob> vs = CompileShader(shaderPath, "VSMain", "vs_5_1");
+    ComPtr<ID3DBlob> ps = CompileShader(shaderPath, "PSMain", "ps_5_1");
 
     D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
     desc.pRootSignature = rootSignature_.Get();
@@ -175,6 +205,7 @@ void Pipeline::CreatePipeline(ID3D12Device* device, const std::wstring& shaderPa
 
     ThrowIfFailed(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&pipelineState_)),
                   "CreateGraphicsPipelineState");
+    log::Info("PSO 创建成功：输入布局 4 个元素，RTV R8G8B8A8_UNORM，DSV D32_FLOAT");
 }
 
 void Pipeline::Init(ID3D12Device* device, const std::wstring& shaderPath) {

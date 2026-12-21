@@ -51,7 +51,21 @@ struct DXGI_SWAP_CHAIN_DESC1 {
 
 struct DXGI_SWAP_CHAIN_FULLSCREEN_DESC;
 struct IDXGIOutput;
-struct IDXGIAdapter1;
+
+struct DXGI_ADAPTER_DESC1 {
+    wchar_t Description[128];
+    UINT VendorId;
+    UINT DeviceId;
+    UINT SubSysId;
+    UINT Revision;
+    SIZE_T DedicatedVideoMemory;
+    SIZE_T DedicatedSystemMemory;
+    SIZE_T SharedSystemMemory;
+    LUID AdapterLuid;  // LUID 在 windows.h 里定义
+    UINT Flags;
+};
+
+struct IDXGIAdapter1; // 定义在 IUnknown 之后
 
 struct IUnknown {
     virtual ~IUnknown() = default;
@@ -75,6 +89,10 @@ struct IDXGISwapChain4 : IDXGISwapChain1 {
 struct IDXGIFactory1 : IDXGIObject {
     virtual HRESULT EnumAdapters1(UINT index, IDXGIAdapter1** adapter) = 0;
     virtual HRESULT MakeWindowAssociation(HWND hwnd, UINT flags) = 0;
+};
+
+struct IDXGIAdapter1 : IUnknown {
+    virtual HRESULT GetDesc1(DXGI_ADAPTER_DESC1* desc) = 0;
 };
 
 struct IDXGIFactory6 : IDXGIFactory1 {
@@ -498,6 +516,7 @@ struct ID3D12Device : ID3D12Object {
                                            D3D12_CPU_DESCRIPTOR_HANDLE handle) = 0;
     virtual HRESULT CreateFence(UINT64 initialValue, D3D12_FENCE_FLAGS flags, REFIID riid,
                                 void** fence) = 0;
+    virtual HRESULT GetDeviceRemovedReason() = 0;
     virtual HRESULT CreateRootSignature(UINT nodeMask, const void* bytecode, SIZE_T size,
                                         REFIID riid, void** rootSignature) = 0;
     virtual HRESULT CreateGraphicsPipelineState(const D3D12_GRAPHICS_PIPELINE_STATE_DESC* desc,
@@ -522,6 +541,8 @@ HRESULT D3D12GetDebugInterface(REFIID riid, void** debug);
 HRESULT D3D12SerializeRootSignature(const D3D12_ROOT_SIGNATURE_DESC* desc,
                                     D3D12_ROOT_SIGNATURE_VERSION version, ID3DBlob** blob,
                                     ID3DBlob** errorBlob);
-HRESULT D3DCompileFromFile(const wchar_t* fileName, const void* defines, void* include,
-                           const wchar_t* entryPoint, const wchar_t* target, UINT flags1,
-                           UINT flags2, ID3DBlob** code, ID3DBlob** errorMsgs);
+// 签名与真实 SDK 一致：文件名是 LPCWSTR，入口点/目标 profile 是 LPCSTR。
+// 故意保持"宽窄混用"，这样把 L"VSMain" 传进来时语法检查会直接报错。
+HRESULT D3DCompileFromFile(LPCWSTR fileName, const void* defines, void* include,
+                           LPCSTR entryPoint, LPCSTR target, UINT flags1, UINT flags2,
+                           ID3DBlob** code, ID3DBlob** errorMsgs);

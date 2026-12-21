@@ -13,14 +13,17 @@ namespace gfx {
 
 void Renderer::Init(GfxDevice& gfx, const SceneDefinition& scene,
                     const std::wstring& shaderPath) {
+    log::Info("渲染器初始化：场景 %s，着色器 %s", scene.id.c_str(), "shaders/Scene.hlsl");
     pipeline_.Init(gfx.Device(), shaderPath);
     BuildStaticMeshes(gfx.Device(), scene);
 
     characterModel_ = BuildLanternBearer();
     const int count = static_cast<int>(characterModel_.parts.size());
+    log::Info("程序化角色「提灯者」：%d 个零件（零骨骼）", count);
     for (int i = 0; i < count && i < kMaxCharacterParts; ++i) {
         characterMeshes_[i].Create(gfx.Device(), characterModel_.parts[i].mesh);
     }
+    log::Info("渲染器初始化完成");
 }
 
 void Renderer::BuildStaticMeshes(ID3D12Device* device, const SceneDefinition& scene) {
@@ -45,6 +48,7 @@ void Renderer::BuildStaticMeshes(ID3D12Device* device, const SceneDefinition& sc
     AppendMesh(ring, torus, Mat4::Translation(scene.spot.center + Vec3(0.0f, 0.03f, 0.0f)),
                nullptr);
     ringMesh_.Create(device, ring);
+    log::Info("静态网格准备完成：地标 %zu 个（已合并）、定点光圈 1 个", scene.landmarks.size());
 }
 
 void Renderer::Shutdown() {

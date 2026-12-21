@@ -4,7 +4,7 @@
 #   Linux / Windows：生成纯逻辑测试（不依赖 D3D12）
 # =============================================================================
 cmake_minimum_required(VERSION 3.20)
-project(LanternPhotographer VERSION 0.1.3 LANGUAGES CXX)
+project(LanternPhotographer VERSION 0.1.7 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -13,6 +13,10 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 if(MSVC)
     # 源码为 UTF-8 中文注释/字符串，必须显式告诉 MSVC
     add_compile_options(/utf-8)
+    # 显式钉住 /std:c++17：CMake 依据 CXX_STANDARD 也会加一次，这里重复写一遍，
+    # 防止某些生成器/工具链把标准落回默认的 C++14（MSVC 14.40 起的 STL 已经
+    # 不支持 C++14），也避免 VS 工程与命令行构建走到不同的标准上。
+    add_compile_options(/std:c++17)
 endif()
 
 # -----------------------------------------------------------------------------
@@ -77,6 +81,7 @@ if(WIN32)
     add_executable(LanternPhotographer WIN32
         src/app/main.cpp
         src/app/Win32App.cpp
+        src/render/d3d12/Log.cpp
         src/render/d3d12/GfxDevice.cpp
         src/render/d3d12/Pipeline.cpp
         src/render/d3d12/GpuMesh.cpp

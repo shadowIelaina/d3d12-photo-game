@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-#include "Math.h"
+#include "LanternMath.h"
 
 namespace lantern {
 

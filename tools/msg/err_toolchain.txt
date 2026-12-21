@@ -1,0 +1,7 @@
+
+[错误] 未检测到 VS2022 或 Build Tools 2022 的 C++ 工具链。
+请打开 Visual Studio Installer，勾选「使用 C++ 的桌面开发」工作负载。
+同时请勾选 Windows 10 或 11 SDK。
+只安装 Build Tools 时，请勾选「C++ 生成工具」和 Windows SDK。
+安装完成后重新双击本脚本。
+下载地址 https://visualstudio.microsoft.com/zh-hans/downloads/

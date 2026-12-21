@@ -1,0 +1,4 @@
+
+[错误] 构建结束，但没有找到 LanternPhotographer.exe。
+请检查 build 目录下的 Release 子目录。
+也可以删除 build 目录后重试。

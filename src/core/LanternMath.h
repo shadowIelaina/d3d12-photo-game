@@ -1,12 +1,17 @@
 #pragma once
 // =============================================================================
-// Math.h —— 纯逻辑数学库
+// LanternMath.h —— 纯逻辑数学库（不要命名为 Math.h）
 // 设计约束：
 //   1. 不依赖 DirectXMath / d3d12 / windows.h，可在 Linux 下用 g++ 编译测试；
 //   2. 行主序存储 + 行向量约定（v' = v * M），与 HLSL 的 row_major 一致，
 //      上传 GPU 时不需要转置；
 //   3. 只实现玩法需要的最小子集，避免过度设计。
 // =============================================================================
+// 命名注意：本文件不能叫 Math.h。
+// Windows 文件系统大小写不敏感，MSVC 的 <cmath> 内部会 #include <math.h>；
+// 而 CMake 把 src/core 加进了 include 路径（/I），一个叫 Math.h 的项目头
+// 会抢先命中 CRT 的 math.h，导致标准库在 algorithm/cmath 内部炸出一堆
+// C2988 / C2065(_Pocma) / C3646(_NODISCARD) 之类的莫名错误。
 #include <algorithm>
 #include <cmath>
 

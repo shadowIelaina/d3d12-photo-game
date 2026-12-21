@@ -5,6 +5,7 @@
 #if defined(_WIN32)
 
 #include <memory>
+#include <string>
 
 #include "GfxDevice.h"
 #include "ImGuiLayer.h"
@@ -43,6 +44,13 @@ private:
     bool minimized_ = false;
     bool initialized_ = false;
     bool capturingMouse_ = false;
+    bool uiReady_ = false;          // ImGui 上下文就绪后才允许转发窗口消息
+    bool firstFrameLogged_ = false; // 首帧只记一次日志
+
+    // 退出诊断：原因与退出码最终会写进 lantern.log
+    int exitCode_ = 0;
+    std::string exitReason_ = "未设置";
+    unsigned long long frameCount_ = 0;
 
     LARGE_INTEGER frequency_{};
     LARGE_INTEGER lastTick_{};

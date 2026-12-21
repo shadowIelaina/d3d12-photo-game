@@ -3,7 +3,7 @@
 
 # 提灯者 · 摄影灰盒垂直切片
 
-> 四人小组期末项目「拍照游戏」的第一版技术底座（v0.1.3）。
+> 四人小组期末项目「拍照游戏」的第一版技术底座（v0.1.7）。
 > 目标是先跑通一条完整链路：**进场景 → 走到定点机位 → 进入拍照 → 出分 → 重拍**，
 > 后续四位场景作者在同一套 `SceneDefinition` / `GameSession` 框架上各自扩展场景。
 
@@ -15,11 +15,13 @@
 |---|---|---|
 | 纯玩法逻辑（状态机、6 米限制、八步判定、评分、碰撞、程序化模型） | **已在 Linux 用 g++ 14.2 编译并运行测试** | 36 个用例 / 660 条断言全部通过，输出见 [TEST_OUTPUT.txt](docs/TEST_OUTPUT.txt) |
 | D3D12 渲染层（设备/交换链/深度/PSO/Fence/resize） | **仅做静态语法检查** | 用最小模拟 SDK 头通过 `g++ -fsyntax-only`，见 [STATIC_CHECK.txt](docs/STATIC_CHECK.txt) |
-| Windows + VS2022 实机编译 / 运行 | **未验证** | 当前环境是 Linux，没有 D3D12 运行库，无法真实编译或截取运行画面 |
+| Windows + VS2022 实机编译 / 运行 | **部分验证**：v0.1.5 起能编译；运行期问题待查 | 当前环境是 Linux，无法运行 D3D12 |
+| Windows 编译闸门 | **已加入** `.github/workflows/windows-build.yml`（push 触发，真实 MSVC 编译 + 跑逻辑测试） | 见 3.3 |
+| 运行期诊断 | **已有**：`build\Release\lantern.log` + 退出码 + 失败弹窗 | 窗口闪退时按第 4 节排查 |
 
 **没有在 Windows 上编译或运行过 D3D12 部分，本文不会声称它已运行。**
 渲染代码按 D3D12 常规流程编写并做了类型级静态检查，但仍可能存在真实 SDK 差异、
-着色器编译错误或运行期问题，需要第一位在 Windows 上打开工程的同学按第 4 节验证。
+着色器编译错误或运行期问题，需要第一位在 Windows 上打开工程的同学按第 5 节验证。
 
 ---
 
@@ -67,7 +69,7 @@ lantern-photographer/
 │  └─ STATIC_CHECK.txt         # D3D12 静态检查实际输出
 ├─ src/
 │  ├─ core/                    # 纯逻辑，无任何平台头文件
-│  │  ├─ Math.h                # 行主序 + 行向量数学库（Vec3/Mat4/AABB）
+│  │  ├─ LanternMath.h         # 行主序 + 行向量数学库（Vec3/Mat4/AABB）
 │  │  ├─ GameConfig.h          # 所有手感/判定参数集中表
 │  │  ├─ SceneTypes.h          # 场景与地标数据结构
 │  │  ├─ SceneLibrary.cpp      # 内置灰盒场景注册表
@@ -80,12 +82,15 @@ lantern-photographer/
 │  │  └─ GameSession.h/.cpp    # 玩法总装（渲染无关的门面）
 │  ├─ render/
 │  │  ├─ d3d12/                # 设备/交换链/PSO/网格/ImGui 层
+│  │  │  └─ Log.h/.cpp         # lantern.log 诊断日志 + 错误弹窗
 │  │  └─ shaders/Scene.hlsl    # 灰盒与角色共用着色器（顶点摆动）
 │  └─ app/                     # Win32 入口、消息循环、输入
 ├─ tests/                      # 纯逻辑测试（Linux 可直接跑）
+├─ .github/workflows/windows-build.yml  # Windows CI 编译闸门
 ├─ tools/
 │  ├─ run_tests.sh             # 一键构建 + 运行测试
-│  ├─ static_check.sh          # 模拟 SDK 语法检查 + 规则检查
+│  ├─ static_check.sh          # 模拟 SDK 语法检查 + 规则检查 + bat 结构检查
+│  ├─ msg/                     # 启动脚本的中文提示（UTF-8 文本，由 type 输出）
 │  └─ sdk_mock/                # 仅用于语法检查的假 SDK 头
 ├─ third_party/imgui/          # Dear ImGui 1.91.9b（含 DX12/Win32 后端）
 └─ build/linux-tests/          # Linux 测试构建产物（打包时排除）
@@ -138,14 +143,95 @@ Debug 构建会尝试启用 D3D12 调试层（需要安装「图形工具」可�
 
 注意：
 
-- 脚本使用 UTF-8 编码并主动执行 `chcp 65001`；所有提示行统一使用 `echo(` 形式，
-  文本中不出现未转义的 `& | < > ( ) %` 等 cmd 特殊字符，避免提示被当成命令执行。
-  v0.1.1 曾在 Windows 实机上出现「未检测到 CMake」与中文提示被当成命令的问题，
-  v0.1.2 修正了提示行与 CMake 查找顺序，v0.1.3 进一步兼容只安装
-  VS Build Tools 2022 的情况（用 `vswhere -products *` 查找 BuildTools 实例）。
+- 脚本本体是**纯 ASCII**，并主动执行 `chcp 65001`；所有中文提示放在
+  `tools\msg\*.txt` 里，由 `type` 原样输出，cmd 不解析任何中文文本
+  （v0.1.1～v0.1.4 曾多次出现中文提示被 cmd 当成命令执行的问题，
+  v0.1.5 起把中文彻底移出 bat，见 3.1.3）。
+- 提示文本文件随包分发，**不要只拷 `启动游戏.bat`**；缺 `tools\msg` 时脚本会提示重新解压。
 - 首次构建需要联网吗？不需要，依赖只有 VS2022、Windows SDK 和已随包附带的 ImGui。
 - 本脚本与 D3D12 程序一样，尚未在 Windows 实机上完整走通构建与启动流程
   （当前开发环境为 Linux），需要 Windows 同学再双击确认一次。
+
+#### 3.1.2 v0.1.4 修过的问题（记录用）
+
+**① 编译 `GameSession.cpp` 时在一堆 `<algorithm>` 内部报 C2988 / C2065(`_Pocma`) / C3646(`_NODISCARD`)**
+
+根因不是状态机代码，而是**头文件重名**：数学库原来叫 `src/core/Math.h`，
+而 CMake 把 `src/core` 加进了 include 路径（`/I src\core`）。
+Windows 文件系统大小写不敏感，MSVC 的 `<cmath>` 内部会 `#include <math.h>`，
+于是**命中的是项目里的 `Math.h` 而不是 CRT 的 `math.h`**：
+
+- CRT 的 `math.h` 被跳过 → `<cmath>`/STL 里大量数学声明缺失；
+- 项目 `Math.h` 又反过来 `#include <algorithm>`，在标准库还没铺好的状态下递归回来；
+- 最终报错位置全部落在标准库内部，看起来和玩法代码毫无关系。
+
+这种错误在 Linux 上永远复现不了（大小写敏感，`Math.h` ≠ `math.h`），
+所以 v0.1.3 的 36 个 Linux 测试全绿也照样在 Windows 上炸。
+
+修复：数学库改名为 `src/core/LanternMath.h`，全部 `#include` 同步更新；
+`GameSession.cpp` 补充显式 `#include <algorithm>`。
+**约定：项目里任何头文件都不要叫 `Math.h` / `String.h` / `Time.h` 这类 CRT 已有名字。**
+
+**② 编译失败分支里有一行被 cmd 当成命令执行（`' 不是内部或外部命令`）**
+
+`启动游戏.bat` 全量重写提示区：
+
+- 每个提示都是**一整行 `echo(` 文本**，`echo(` 位于行首，文本紧跟其后，
+  不带前导空格、不以引号开头；
+- 文本中不出现 `& | < > ( ) % ^ !` 等需要转义的字符；
+- 只有真正调用 exe 的行（`"%CMAKE%" ...`、`"%VSWHERE%" ...`）才以引号开头；
+- 每行一条短提示，避免长行在 UTF-8 代码页下被拆分；
+- `vswhere` 输出改用 `for /f "usebackq delims="` 读取，
+  避免 `set /p` 残留行尾回车导致路径失效。
+
+这些规则现在由 `tools/static_check.sh` 的第 3 步自动检查
+（无 BOM、全 CRLF、每行都是已知命令形式、echo 文本无特殊字符）。
+
+**③ 语言标准对齐**：`CMakeLists.txt` 的 `CMAKE_CXX_STANDARD 17` 之外，
+额外给 MSVC 显式加 `/std:c++17`，防止工具链把标准落回 C++14
+（MSVC 14.40 起的 STL 已不再支持 C++14）。
+
+#### 3.1.3 v0.1.5 修的两个 Windows 实机问题
+
+**① `D3DCompileFromFile` 报 C2664：`L"VSMain"` 无法转成 `LPCSTR`**
+
+真实 SDK 的签名是宽窄混用的：
+
+```c
+HRESULT D3DCompileFromFile(LPCWSTR pFileName, ..., LPCSTR pEntrypoint, LPCSTR pTarget, ...);
+```
+
+文件名是宽字符，**入口点和 profile 是窄字符**。v0.1.4 把四个都传成了 `L"..."`，
+于是在第 4、5 个参数上撞 C2664。修复：
+
+- `CompileShader` 的形参改为 `const char* entryPoint, const char* target`；
+- 调用点改为 `"VSMain"` / `"vs_5_1"` 与 `"PSMain"` / `"ps_5_1"`（Shader Model 5.1，D3D12 常规选择）；
+- 文件名 `shaderPath.c_str()` 仍保持 `const wchar_t*` 不变；
+- 顺带把错误对话框里的路径显示改成 `WideCharToMultiByte(CP_ACP, ...)`，
+  不再靠 `static_cast<char>` 逐字符截断（中文路径原本会显示成乱码）。
+
+**同时修了让这类错误逃过检查的原因**：`tools/sdk_mock/d3d12.h` 里
+`D3DCompileFromFile` 以前把入口点/profile 也声明成了 `const wchar_t*`，
+所以 Linux 静态检查对这种错误是瞎的。现在 mock 头按真实 SDK 的
+`LPCWSTR` / `LPCSTR` 混用签名重写，静态检查会在 Linux 上就报出同类错误
+（已用一段 `L"VSMain"` 的样例代码自检确认能拦下），
+`static_check.sh` 另加了一条“不得把 `L"vs_*"` / `L"ps_*"` 传给 `D3DCompileFromFile`”的文本规则。
+
+**② 编译失败分支仍有一行被 cmd 当成命令执行**
+
+v0.1.4 的提示行已经全是 `echo(` 且不含特殊字符，实机上仍被误解析。
+说明问题不在字符转义，而在**cmd 解析含中文的批处理行本身**：
+只要中文出现在 bat 里，就有被拆成命令的风险。所以 v0.1.5 换了思路：
+
+- **`启动游戏.bat` 现在是纯 ASCII**（`tools/static_check.sh` 会检查每一个字节 `< 128`）；
+- 所有中文提示搬到 `tools/msg/*.txt`（UTF-8 + CRLF，无 BOM），
+  由 `:say` 子程序用 `type` 原样输出——`type` 只把字节流写到控制台，cmd 完全不解析内容；
+- bat 里只剩 `call :say xxx.txt` 这类 ASCII 行，中文再也不可能变成命令；
+- 若 `tools/msg` 缺失，会打印两行 ASCII 提示要求重新解压，不会静默失败。
+
+`tools/static_check.sh` 第 3 步会把**五个错误分支的实际文本逐行打印出来**
+（`err_toolchain` / `err_cmake` / `err_configure` / `err_build` / `err_noexe`），
+并逐行检查编码、行尾、首尾空白与特殊字符，方便直接核对。
 
 ### 3.2 Linux 纯逻辑测试（无需 D3D12）
 
@@ -162,7 +248,69 @@ cmake --build build/linux-tests
 
 ---
 
-## 4. 实测结果
+### 3.3 Windows CI 编译闸门（GitHub Actions）
+
+`.github/workflows/windows-build.yml` 把"Windows 能不能编译"变成硬性门禁，
+不会再出现"Linux 静态检查通过、Windows 编译报 C2039"这种包交到用户手里：
+
+- 触发：`push` 与 `workflow_dispatch`（可手动跑）；
+- 运行环境：`windows-latest`（自带 VS2022 + C++ 工具链）；
+- 步骤：`cmake -S . -B build -G "Visual Studio 17 2022" -A x64` →
+  `cmake --build build --config Release --parallel`（构建全部目标）→
+  自动查找 `lantern_logic_tests.exe`（VS 生成器下在 `build\Release\`）并运行，
+  **非零退出码直接让 CI 变红**；
+- 构建后还会确认 `build\Release\LanternPhotographer.exe` 与
+  `shaders\Scene.hlsl` 存在（防止 POST_BUILD 复制失效）；
+- `configure.log`、`build.log`、`test_output.txt` 以 artifact
+  `windows-build-logs` 上传（`if: always()`），失败时先看这个 artifact；
+- 工程若在仓库子目录，工作流会自动向下找 `CMakeLists.txt` 并切到该目录。
+
+本地等价命令（第 3.1 节已经列过）：
+
+```powershell
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release --parallel
+.\build\Release\lantern_logic_tests.exe
+```
+
+## 4. 出问题先看 lantern.log 与退出码
+
+程序会在 **exe 同目录**（`build\Release\lantern.log`）写一份覆盖式的运行日志，
+每行带毫秒时间戳、逐行 flush：即使进程崩溃，最后一行也已经落盘。
+
+日志会记录：
+
+| 阶段 | 记录内容 |
+|---|---|
+| 启动 | 日志路径、工作目录、构建类型 |
+| 图形初始化 | 创建设备 / 调试层 / 命令队列 / 交换链 / 描述符堆 / RTV / 深度缓冲 / Fence |
+| 渲染初始化 | 着色器编译（含 profile 与字节数）、根签名、PSO、网格上传（顶点/索引数）、ImGui 与中文字体 |
+| 首帧 | 首帧上屏那一条 |
+| 运行中 | 每 60 帧一条心跳：帧号、玩法状态、dt、FPS、相机坐标 |
+| 退出 | 退出原因（`WM_QUIT` / 窗口销毁 / 渲染循环异常 / 设备移除）与退出码 |
+
+出错时**不再静默退出**：所有 `HRESULT` 失败点（`ThrowIfFailed`）都会
+写一行 `ERROR`（带 `0x887A0005` 这类十六进制 + 中文说明）并弹出置顶对话框；
+C++ 异常、以及访问冲突这类 SEH 崩溃，也都会先写日志再弹窗。
+
+排查顺序：
+
+1. 双击 `启动游戏.bat`，窗口关闭后控制台会**停住**并打印
+   `Game exited with exit code N` 与日志路径；
+2. 打开 `build\Release\lantern.log`，从下往上找**最后一条 `[ERROR]`**，
+   那就是失败步骤；
+3. 对照退出码：
+
+| 退出码 | 含义 |
+|---|---|
+| `0` | 正常退出（关窗口） |
+| `1` | 窗口创建失败 |
+| `2` | 初始化失败（具体步骤看日志最后一条 ERROR） |
+| `6` | 渲染循环异常（常见是设备移除 / Present 失败） |
+| `-3` / `-4` | 未捕获的 C++ 异常 / 未知异常（日志里有 `error.what()`） |
+| 其它非零 | 系统直接终止进程：优先看日志最后一行与「程序崩溃」弹窗 |
+
+## 5. 实测结果
 
 Linux（Debian 13，g++ 14.2.0）实际运行：
 
@@ -186,7 +334,7 @@ Linux（Debian 13，g++ 14.2.0）实际运行：
 
 完整输出见 [docs/TEST_OUTPUT.txt](docs/TEST_OUTPUT.txt)。
 
-### 4.1 D3D12 静态检查
+### 5.1 D3D12 静态检查
 
 ```bash
 ./tools/static_check.sh
@@ -206,7 +354,7 @@ Linux（Debian 13，g++ 14.2.0）实际运行：
 
 ---
 
-## 5. 判定与评分数值
+## 6. 判定与评分数值
 
 八步顺序固定，前 7 步任一失败立即早退，第 8 步只加分：
 
@@ -238,7 +386,7 @@ HUD 四条实时进度条：**距离 / 朝向 / 入框 / 时机**，与上表使
 
 ---
 
-## 6. 状态机
+## 7. 状态机
 
 ```text
 Explore --F(在光圈内)--> Aim --空格--> Shot --冻结帧渲染完成--> Result
@@ -258,7 +406,7 @@ Explore/Aim/Result --P--> Pause --P--> 回到挂起前的状态
 
 ---
 
-## 7. 给后续开发者的入口
+## 8. 给后续开发者的入口
 
 - **新增场景**：只改 `src/core/SceneLibrary.cpp`，按 `SceneDefinition` 填数据并注册；
   不要改判定/状态机。字段说明见 [docs/INTERFACES.md](docs/INTERFACES.md)。
@@ -269,12 +417,12 @@ Explore/Aim/Result --P--> Pause --P--> 回到挂起前的状态
 
 ---
 
-## 8. 已知限制与风险
+## 9. 已知限制与风险
 
 | 风险 | 现状 | 后续方案 |
 |---|---|---|
-| 未在 Windows 编译运行 | 仅静态检查 | 第一位有 Windows 环境的同学先跑第 3.1 节，优先检查着色器编译与字体加载 |
-| 启动游戏.bat 未实机验证 | Linux 无法执行 cmd 脚本 | Windows 同学首次双击确认错误提示与构建流程 |
+| 未在 Windows 编译运行 | 仅静态检查；v0.1.4 修 `Math.h` 重名，v0.1.5 修 `D3DCompileFromFile` 宽窄字符串 | 第一位有 Windows 环境的同学先跑第 3.1 节，优先检查着色器编译与字体加载 |
+| 启动游戏.bat 未实机验证 | 中文已移出 bat，bat 为纯 ASCII；结构检查通过，但 Linux 无法执行 cmd | Windows 同学双击确认错误提示与构建流程 |
 | 弹簧臂不避障 | 相机会穿过方柱 | 在 `CameraRig` 里对地形做球体射线裁剪（接口已隔离，改动小） |
 | 无骨骼/无贴图/无阴影 | 程序化纯色网格 + 方向光 | 保持零骨骼风格，后续可加描边、灯光贴图 |
 | ImGui 中文字体依赖系统字体 | 依次尝试 msyh/simhei/simsun | 可把字体文件放进 `assets/` 随包分发 |
@@ -284,9 +432,9 @@ Explore/Aim/Result --P--> Pause --P--> 回到挂起前的状态
 
 ---
 
-## 9. 交付说明
+## 10. 交付说明
 
 - 源码目录：`lantern-photographer/`
-- 压缩包：`lantern-photographer-v0.1.3.zip`（含 `启动游戏.bat`，不包含 `build/` 产物）
+- 压缩包：`lantern-photographer-v0.1.7.zip`（含 `启动游戏.bat`，不包含 `build/` 产物）
 - 按任务要求**没有尝试推送任何仓库**（当前团队仓库地址不可用）。
 - 构建、测试、静态检查的全部命令与真实输出都在本 README 与 `docs/` 中。

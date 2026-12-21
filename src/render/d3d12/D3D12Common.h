@@ -24,17 +24,21 @@
 #include <stdexcept>
 #include <string>
 
+#include "Log.h"
+
 namespace lantern {
 namespace gfx {
 
 using Microsoft::WRL::ComPtr;
 
+// 所有 HRESULT 失败点统一走这里：写 lantern.log + 弹窗 + 抛出，
+// 不会再有"静默 return / 窗口直接消失"的路径。
 inline void ThrowIfFailed(HRESULT hr, const char* what) {
     if (FAILED(hr)) {
+        lantern::log::HresultFailure(what, hr);
         char buffer[512] = {0};
         std::snprintf(buffer, sizeof(buffer), "%s 失败（HRESULT = 0x%08X）", what,
                       static_cast<unsigned int>(hr));
-        MessageBoxA(nullptr, buffer, "D3D12 错误", MB_OK | MB_ICONERROR);
         throw std::runtime_error(buffer);
     }
 }
