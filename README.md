@@ -3,7 +3,7 @@
 
 # 提灯者 · 摄影灰盒垂直切片
 
-> 四人小组期末项目「拍照游戏」的第一版技术底座（v0.1.7）。
+> 四人小组期末项目「拍照游戏」的第一版技术底座（v0.1.8）。
 > 目标是先跑通一条完整链路：**进场景 → 走到定点机位 → 进入拍照 → 出分 → 重拍**，
 > 后续四位场景作者在同一套 `SceneDefinition` / `GameSession` 框架上各自扩展场景。
 
@@ -254,7 +254,11 @@ cmake --build build/linux-tests
 不会再出现"Linux 静态检查通过、Windows 编译报 C2039"这种包交到用户手里：
 
 - 触发：`push` 与 `workflow_dispatch`（可手动跑）；
-- 运行环境：`windows-latest`（自带 VS2022 + C++ 工具链）；
+- 运行环境：**`windows-2022`**。不能用 `windows-latest`：它已迁到 Windows Server 2025 + VS2026，
+  机器上没有 VS2022，`-G "Visual Studio 17 2022"` 会直接在配置阶段报"找不到实例"；
+- 「检查工具链」步骤会打印 `cmake --version`、`vswhere -all -products * -format json` 的
+  全部 VS 实例、带 `VC.Tools.x86.x64` 的实例路径，并确认 cmake 认识
+  `Visual Studio 17 2022` 生成器，任一项缺失就立即失败（而不是等到配置阶段）；
 - 步骤：`cmake -S . -B build -G "Visual Studio 17 2022" -A x64` →
   `cmake --build build --config Release --parallel`（构建全部目标）→
   自动查找 `lantern_logic_tests.exe`（VS 生成器下在 `build\Release\`）并运行，
@@ -435,6 +439,6 @@ Explore/Aim/Result --P--> Pause --P--> 回到挂起前的状态
 ## 10. 交付说明
 
 - 源码目录：`lantern-photographer/`
-- 压缩包：`lantern-photographer-v0.1.7.zip`（含 `启动游戏.bat`，不包含 `build/` 产物）
+- 压缩包：`lantern-photographer-v0.1.8.zip`（含 `启动游戏.bat`，不包含 `build/` 产物）
 - 按任务要求**没有尝试推送任何仓库**（当前团队仓库地址不可用）。
 - 构建、测试、静态检查的全部命令与真实输出都在本 README 与 `docs/` 中。

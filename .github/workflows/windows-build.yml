@@ -12,7 +12,9 @@ on:
 
 jobs:
   build-and-test:
-    runs-on: windows-latest
+    # 固定 windows-2022：windows-latest 已迁到 Windows Server 2025 + VS2026，
+    # 那台机器上没有 VS2022，"-G \"Visual Studio 17 2022\"" 在配置阶段就找不到实例。
+    runs-on: windows-2022
     timeout-minutes: 30
 
     steps:
@@ -38,12 +40,32 @@ jobs:
         shell: pwsh
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
+          Write-Host "=== 运行环境 ==="
+          Write-Host "ImageOS   : $env:ImageOS"
+          Write-Host "OS 版本   : $([System.Environment]::OSVersion.VersionString)"
+
+          Write-Host "=== cmake 版本 ==="
           cmake --version
+          if ($LASTEXITCODE -ne 0) { throw "cmake 不可用" }
+
+          Write-Host "=== vswhere 找到的全部 VS 实例（JSON） ==="
           $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
-          if (Test-Path $vswhere) {
-            & $vswhere -latest -products * -version "[17.0,18.0)" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not (Test-Path $vswhere)) { throw "找不到 vswhere：这台机器没有安装 Visual Studio" }
+          & $vswhere -all -products * -format json
+
+          Write-Host "=== 带 C++ 工具链（VC.Tools.x86.x64）的实例 ==="
+          $instances = & $vswhere -all -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $instances) {
+            throw "没有找到带 C++ 工具链的 VS 实例（需要 VS2022 的「使用 C++ 的桌面开发」）"
           }
-          Write-Host "IMAGE: $env:ImageOS"
+          foreach ($item in $instances) { Write-Host "  $item" }
+
+          Write-Host "=== 生成器可用性 ==="
+          $help = cmake --help
+          if (-not ($help -match "Visual Studio 17 2022")) {
+            throw "当前 cmake 不认识 Visual Studio 17 2022 生成器（这台机器不是 VS2022）"
+          }
+          Write-Host "Visual Studio 17 2022 生成器可用"
 
       - name: 配置（VS2022 生成器，x64）
         shell: pwsh
