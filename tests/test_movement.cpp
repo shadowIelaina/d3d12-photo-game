@@ -104,6 +104,27 @@ TEST_CASE(移动_斜向不叠加成根号二倍速度) {
     CHECK_NEAR(session.Character().velocity.Length(), cfg.walkSpeed, 0.06f);
 }
 
+TEST_CASE(移动_相机跟着角色走且相对机位不变) {
+    GameSession session(Greybox());
+    session.SetPlayerPosition(Vec3(0.0f, 0.0f, -9.0f), 0.0f);
+    const GameConfig cfg = session.Config();
+
+    InputState input;
+    input.moveForward = 1.0f;
+    // 先走 1 秒（加速段结束、进入匀速）
+    for (int i = 0; i < 100; ++i) session.Update(0.01f, input);
+    const Vec3 offset1 = session.Camera().position - session.Character().position;
+    for (int i = 0; i < 50; ++i) session.Update(0.01f, input);  // 再走 0.5 秒
+    const Vec3 offset2 = session.Camera().position - session.Character().position;
+
+    CHECK(session.Character().position.z > -9.0f + 3.0f);   // 确实在走
+    CHECK((offset2 - offset1).Length() < 0.02f);            // 匀速段相对机位稳定（跟住了）
+    CHECK(offset2.z < -3.5f);                               // 相机仍在角色身后
+    CHECK_NEAR(session.Camera().fovY, cfg.exploreFov, 1e-4f);  // 探索 FOV 仍是 60°
+    std::printf("    走 1.5 秒后角色 z = %.2f，相机相对偏移 (%.2f, %.2f, %.2f)\n",
+                session.Character().position.z, offset2.x, offset2.y, offset2.z);
+}
+
 TEST_CASE(胶囊碰撞_无法穿过灰盒方块) {
     GameConfig cfg;
     CharacterController controller;

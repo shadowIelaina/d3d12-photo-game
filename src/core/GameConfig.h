@@ -29,7 +29,7 @@ struct GameConfig {
     float springArmLength = 3.6f;       // 弹簧臂默认长度（= 缩放初值）
     float springArmHeight = 0.0f;       // 弹簧臂额外抬高
     float springFocusHeight = 1.35f;    // 注视点高度（角色胸口上方）
-    float springLag = 10.0f;            // 弹簧臂跟随平滑系数
+    float springLag = 10.0f;            // 弹簧臂跟随平滑系数（拖尾 = 角色速度/该值）
     float springPitchMin = -60.0f;      // 探索相机俯仰下限（度）
     float springPitchMax = 70.0f;       // 探索相机俯仰上限（度）
     float exploreFov = 60.0f;           // 探索视场角
@@ -39,6 +39,7 @@ struct GameConfig {
     float armZoomStep = 0.5f;           // 滚轮每格臂长变化 m
     float armCollisionPadding = 0.25f;  // 遮挡收短时保留的安全间隙 m
     float armSnapInFactor = 30.0f;      // 被遮挡时收短的平滑系数（比拉远快）
+    float armReleaseDelay = 0.15f;      // 遮挡解除后暂不拉远的迟滞时间（秒）
     float shoulderOffsetDefault = 0.45f;  // 右肩偏移初值 m
     float shoulderOffsetMin = -1.0f;    // 右肩偏移下限（负值 = 左肩）
     float shoulderOffsetMax = 1.2f;     // 右肩偏移上限
