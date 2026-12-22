@@ -6,9 +6,10 @@
 //   - 平滑只作用于臂长：被遮挡收短用 armShrinkK，脱离遮挡伸张用 armGrowK；
 //     收短额外限速（armShrinkMaxSpeed），避免转视角时臂长突跳
 //   - 臂长任何情况下都不低于 armMinLength（0.8 m），相机不会被挤到人物身上
-//   - 遮挡规避（v0.3.9）：期望机位被挡住时先在枢轴球面上搜索——优先抬高俯仰越过
-//     遮挡，其次左右横向偏转，都不行才收臂（保留 0.8 m 下限与收短限速）；
-//     抬高/绕开平滑过渡，玩家一转视角就让位（输入优先）
+//   - 遮挡淡出（v0.3.10）：机位保持玩家指定的臂长与俯仰/方位不动；用"枢轴→机位"
+//     的加粗线段（fadeRayRadius）检测挡在中间的道具，把它们的不透明度平滑淡出
+//     （fadeMinAlpha、fadeSpeed 限速），离挡后平滑恢复。0.8 m 收臂只作为
+//     "相机确实在实体内部"时的极端兜底
 //   - 遮挡：从枢轴沿机位方向做线段 vs AABB；忽略把枢轴包在里面的盒子
 //     （角色自身 / 贴身道具），否则从内部起射线会得到无意义的近距离
 //   - 俯仰 springPitchMin..springPitchMax（默认 -80°..70°，避免 LookAt 上向量奇异）
@@ -42,19 +43,23 @@ public:
     float pitch = -0.14f;        // 默认略微俯视
     float armLength = 3.5f;      // 当前实际臂长（含遮挡收短，恒 ≥ armMinLength）
     float desiredArmLength = 3.5f;  // 玩家设定臂长（armMinLength..armMaxLength）
-    bool armBlocked = false;     // 本帧是否因遮挡被收短（规避也失败时才为 true）
-    float avoidPitch = 0.0f;     // 当前规避俯仰偏移（弧度，抬高为正）
-    float avoidYaw = 0.0f;       // 当前规避横向偏移（弧度）
+    bool armBlocked = false;     // 仅"相机在实体内部"的极端兜底才会为 true
+    // 每个遮挡物的当前不透明度（与 SetOccluders 的顺序一致，1 = 完全不透明）
+    const std::vector<float>& OccluderAlpha() const { return occluderAlpha_; }
 
 private:
     // 考虑遮挡后允许的最大臂长（已钳制到 armMinLength..armMaxLength）
     float AllowedArmLength(const Vec3& pivot, const Vec3& direction, float wanted,
                            const GameConfig& cfg) const;
-    // 在枢轴球面上搜索不被遮挡的机位：先抬高，再横向偏转；返回俯仰/横向偏移
-    void SearchAvoid(const Vec3& pivot, float baseYaw, float basePitch, float wanted,
-                     const GameConfig& cfg, float& pitchOffset, float& yawOffset) const;
+    // 枢轴→机位的加粗线段是否穿过该盒（用于淡出判定）
+    bool SegmentHitsBox(const Vec3& from, const Vec3& to, const Aabb& box, float radius) const;
+    // 机位是否落在某个实体内部（极端兜底：只有这时才收臂）
+    bool CameraInsideSolid(const Vec3& position, const GameConfig& cfg) const;
+    // 每帧刷新遮挡物的淡出目标与当前透明度
+    void UpdateFade(const Vec3& pivot, const Vec3& cameraPos, float dt, const GameConfig& cfg);
 
     std::vector<Aabb> occluders_;
+    std::vector<float> occluderAlpha_;   // 每个遮挡物当前不透明度
 };
 
 } // namespace lantern

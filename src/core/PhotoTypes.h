@@ -89,6 +89,9 @@ struct HudBars {
 struct SessionSnapshot {
     EGameState state = EGameState::Explore;
     CameraState camera;
+    // v0.3.10 遮挡淡出：与场景遮挡物（BuildOccluders 顺序）一一对应的不透明度
+    // 1 = 完全不透明，fadeMinAlpha = 已淡出。渲染层按包围盒中心归属到具体道具。
+    std::vector<float> occluderAlpha;
     bool flying = false;            // 探索态是否在飞行
     float feetHeight = 0.0f;        // 脚底世界高度（跳跃/飞行时 HUD 显示）
     bool showCenterDebug = false;   // F3：居中调试覆盖层

@@ -331,9 +331,11 @@
   参数集中在 `GameConfig`（`jumpSpeed / gravity / flyVerticalSpeed / flyMaxHeight / flyEnabled`），
   后续要调手感只改数值。
 
-### ADR-19：遮挡时先在枢轴球面上找机位（抬高 → 横移），最后才收臂
+### ADR-19（v0.3.10 已作废）：遮挡时先在枢轴球面上找机位（抬高 → 横移），最后才收臂
 
-- **选择**：`ThirdPersonRig::SearchAvoid` 在"枢轴为球心、臂长为半径"的球面上按固定步长
+> 遮挡方案最终改为"淡出遮挡物、机位不动"（ADR-20），本节只保留历史结论。
+
+- **原选择**：`ThirdPersonRig::SearchAvoid` 在"枢轴为球心、臂长为半径"的球面上按固定步长
   采样候选机位：先把俯仰往抬高方向推（每步 4°，上限 40°），再在当前高度左右偏转
   （每步 6°，单侧上限 60°），最后在抬高上限处再左右扫一遍；全部命中遮挡才退回
   `AllowedArmLength` 收臂（保留 0.8 m 下限与 10 m/s 收短限速）。
@@ -347,6 +349,25 @@
   所以 F3 的 NDC 恒为 0（实测 3e-7）。
 - **取舍**：抬高的代价是构图俯角变陡（会看到更多地面），横向偏转会短暂偏离玩家要求的方位；
   两者都比"把人物拉大"更符合拍照游戏的观感，所以排序是抬高 → 横移 → 收臂。
+
+### ADR-20：遮挡物淡出（screen-door），相机保持臂长与角度
+
+- **选择**：机位不再因遮挡改变。`ThirdPersonRig::UpdateFade` 每帧用"枢轴→机位"的加粗线段
+  （半径 `fadeRayRadius = 0.22 m`）与每个遮挡物 AABB 求交，命中的物体目标透明度降到
+  `fadeMinAlpha = 0.25`，其余回到 1.0；透明度用 `fadeSpeed = 9` 的指数平滑 + `fadeMaxStepPerSec = 4`
+  限速，进出都渐变。0.8 m 收臂只在 `CameraInsideSolid`（相机真的落在实体内部）时作为极端兜底。
+- **渲染方案取舍**：选 **screen-door（Bayer 4×4 + discard）** 而不是 alpha 混合。理由：
+  遮挡物都是不透明道具，混合需要单独的透明队列 + 按视距排序（项目里已有 `kMatTransparent`
+  那把透明队列给灯笼玻璃用），并且透明物体互相遮挡时排序会出错、也还要处理自遮挡；
+  screen-door 只要在 `PSOpaque` 里按像素丢弃，保持写深度、零排序、零额外 draw call，
+  代价是淡出期间有抖动噪点——对"临时遮挡补偿"这种短时视觉效果可以接受。
+- **数据通路**：逻辑层 `snapshot.occluderAlpha`（与 `BuildOccluders` 顺序一致）→
+  渲染层道具构建时用包围盒归属算出 `RenderItem::fadeIndex` → 每帧把 alpha 贴到 `item.fade`
+  → `ObjectConstants.baseColor[3]` → `PSOpaque` 的 `fadeAlpha`。
+- **排除项**：人物、地面、天空不在 `BuildOccluders` 里（只取 `landmark.occluder == true` 的道具），
+  所以永远不会淡出；枢轴落在盒内的盒子也不参与（贴着道具站时不会把自己脚下那块淡掉）。
+- **取舍**：淡出的是整个道具实例而不是被挡的那一小块，靠道具 AABB 归属到 `PropPlacement`，
+  一个模型只有一个实例时精确；同一模型多次摆放也能各自独立淡出。
 
 ---
 

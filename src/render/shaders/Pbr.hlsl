@@ -256,12 +256,29 @@ float3 ApplyFog(float3 color, float3 worldPos)
     return lerp(color, gSkyColor.rgb, saturate(fogFactor));
 }
 
+// 4x4 Bayer 有序抖动阈值（screen-door 淡出用）
+static const float kBayer4x4[16] = {
+     0.0 / 16.0,  8.0 / 16.0,  2.0 / 16.0, 10.0 / 16.0,
+    12.0 / 16.0,  4.0 / 16.0, 14.0 / 16.0,  6.0 / 16.0,
+     3.0 / 16.0, 11.0 / 16.0,  1.0 / 16.0,  9.0 / 16.0,
+    15.0 / 16.0,  7.0 / 16.0, 13.0 / 16.0,  5.0 / 16.0,
+};
+
 float4 PSOpaque(VSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_TARGET
 {
     Surface s = BuildSurface(input, isFrontFace);
     float alpha = 1.0;
     float3 color = ShadePbr(s, input.worldPos, alpha);
     color = ApplyFog(color, input.worldPos);
+    // v0.3.10 遮挡淡出：alpha = 道具淡出系数（gBaseColor.a）。
+    // 走 screen-door 而不是透明混合——不进透明队列、不需要按深度排序，
+    // 遮挡物仍然写深度，和普通不透明物件共存，代价只是一个 discard。
+    float fadeAlpha = saturate(alpha);
+    if (fadeAlpha < 0.999) {
+        uint2 pixel = uint2(input.clip.xy);
+        uint idx = (pixel.x & 3u) + ((pixel.y & 3u) << 2u);
+        if (fadeAlpha <= kBayer4x4[idx]) discard;
+    }
     return float4(color, 1.0);
 }
 

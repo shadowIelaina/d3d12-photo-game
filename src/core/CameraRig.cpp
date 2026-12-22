@@ -46,6 +46,7 @@ bool ContainsPoint(const Aabb& box, const Vec3& p, float padding) {
 
 void ThirdPersonRig::SetOccluders(std::vector<Aabb> occluders) {
     occluders_ = std::move(occluders);
+    occluderAlpha_.assign(occluders_.size(), 1.0f);
 }
 
 Vec3 ThirdPersonRig::PivotPoint(const Vec3& actorPosition, const GameConfig& cfg) const {
@@ -74,51 +75,53 @@ float ThirdPersonRig::AllowedArmLength(const Vec3& pivot, const Vec3& direction,
     return Clamp(allowed, cfg.armMinLength, cfg.armMaxLength);
 }
 
-void ThirdPersonRig::SearchAvoid(const Vec3& pivot, float baseYaw, float basePitch, float wanted,
-                                 const GameConfig& cfg, float& pitchOffset,
-                                 float& yawOffset) const {
-    pitchOffset = 0.0f;
-    yawOffset = 0.0f;
+bool ThirdPersonRig::SegmentHitsBox(const Vec3& from, const Vec3& to, const Aabb& box,
+                                    float radius) const {
+    // 线段加粗：把盒子外扩 radius，再退化成原来的"射线 vs AABB"
+    const Vec3 delta = to - from;
+    const float length = delta.Length();
+    if (length < 1e-5f) return false;
+    const Vec3 dir = delta / length;
+    const float lo[3] = {box.min.x - radius, box.min.y - radius, box.min.z - radius};
+    const float hi[3] = {box.max.x + radius, box.max.y + radius, box.max.z + radius};
+    const float o[3] = {from.x, from.y, from.z};
+    const float d[3] = {dir.x, dir.y, dir.z};
 
-    const float stepP = Deg2Rad(cfg.avoidPitchStepDeg);
-    const float maxP = Deg2Rad(cfg.avoidPitchMaxDeg);
-    const float stepY = Deg2Rad(cfg.avoidYawStepDeg);
-    const float maxY = Deg2Rad(cfg.avoidYawMaxDeg);
-    // 注意方向约定：机位 = 枢轴 - forward(pitch) * 臂长，所以"把相机抬高"是
-    // pitch 变小（更负），下限是 springPitchMin。
-    const float liftLimit = Deg2Rad(cfg.springPitchMin);
-    if (stepP <= 0.0f && stepY <= 0.0f) return;
-
-    auto clear = [&](float yawRad, float pitchRad) {
-        const Vec3 dir = -ForwardFromYawPitch(yawRad, pitchRad);
-        return AllowedArmLength(pivot, dir, wanted, cfg) >= wanted - 1e-3f;
-    };
-
-    // 1) 优先抬高：相机沿球面往上挪，越过矮墙/柱子顶部
-    for (float up = stepP; up <= maxP + 1e-4f; up += stepP) {
-        const float p = std::max(basePitch - up, liftLimit);
-        if (clear(baseYaw, p)) {
-            pitchOffset = p - basePitch;
-            return;
+    float tMin = 0.0f;
+    float tMax = length;
+    for (int axis = 0; axis < 3; ++axis) {
+        if (std::fabs(d[axis]) < 1e-6f) {
+            if (o[axis] < lo[axis] || o[axis] > hi[axis]) return false;
+            continue;
         }
-        if (p <= liftLimit + 1e-4f) break;
+        float t1 = (lo[axis] - o[axis]) / d[axis];
+        float t2 = (hi[axis] - o[axis]) / d[axis];
+        if (t1 > t2) std::swap(t1, t2);
+        tMin = std::max(tMin, t1);
+        tMax = std::min(tMax, t2);
+        if (tMin > tMax) return false;
     }
+    return tMin <= tMax;
+}
 
-    // 2) 再横向偏转：先当前高度，再抬到上限后左右扫
-    for (int lift = 0; lift < 2; ++lift) {
-        const float p = (lift == 0) ? basePitch : std::max(basePitch - maxP, liftLimit);
-        const float yaws[2] = {1.0f, -1.0f};
-        for (float dy = stepY; dy <= maxY + 1e-4f; dy += stepY) {
-            for (float sign : yaws) {
-                if (clear(baseYaw + sign * dy, p)) {
-                    pitchOffset = p - basePitch;
-                    yawOffset = sign * dy;
-                    return;
-                }
-            }
-        }
+bool ThirdPersonRig::CameraInsideSolid(const Vec3& position, const GameConfig& cfg) const {
+    for (const Aabb& box : occluders_) {
+        if (ContainsPoint(box, position, -cfg.fadeRayRadius)) return true;
     }
-    // 3) 球面上找不到：交给收臂（调用方按 AllowedArmLength 收短）
+    return false;
+}
+
+void ThirdPersonRig::UpdateFade(const Vec3& pivot, const Vec3& cameraPos, float dt,
+                                const GameConfig& cfg) {
+    occluderAlpha_.resize(occluders_.size(), 1.0f);
+    const float maxStep = cfg.fadeMaxStepPerSec * dt;
+    for (size_t i = 0; i < occluders_.size(); ++i) {
+        const bool blocking = SegmentHitsBox(pivot, cameraPos, occluders_[i], cfg.fadeRayRadius);
+        const float target = blocking ? cfg.fadeMinAlpha : 1.0f;
+        float& alpha = occluderAlpha_[i];
+        const float next = Lerp(alpha, target, ExpSmoothFactor(cfg.fadeSpeed, dt));
+        alpha = Clamp(alpha + Clamp(next - alpha, -maxStep, maxStep), 0.0f, 1.0f);
+    }
 }
 
 void ThirdPersonRig::SetArmLength(float length, const GameConfig& cfg) {
@@ -133,7 +136,11 @@ void ThirdPersonRig::SnapTo(const Vec3& actorPosition, float actorYaw, const Gam
 
     const Vec3 pivot = PivotPoint(actorPosition, cfg);
     const Vec3 direction = -ForwardFromYawPitch(yaw, pitch);  // 单位向量：枢轴 → 相机
-    armLength = AllowedArmLength(pivot, direction, desiredArmLength, cfg);
+    // v0.3.10：遮挡靠淡出解决，机位不再因遮挡收短；只有相机真的在实体内部才兜底
+    armLength = desiredArmLength;
+    if (CameraInsideSolid(pivot + direction * desiredArmLength, cfg)) {
+        armLength = AllowedArmLength(pivot, direction, desiredArmLength, cfg);
+    }
     armBlocked = armLength < desiredArmLength - 1e-3f;
 
     camera.position = pivot + direction * armLength;
@@ -143,8 +150,7 @@ void ThirdPersonRig::SnapTo(const Vec3& actorPosition, float actorYaw, const Gam
     camera.yaw = yaw;
     camera.pitch = pitch;
     camera.fovY = cfg.exploreFov;
-    avoidPitch = 0.0f;
-    avoidYaw = 0.0f;
+    UpdateFade(pivot, camera.position, 1.0f / 60.0f, cfg);
 }
 
 void ThirdPersonRig::Update(const CharacterState& actor, const InputState& input, float dt,
@@ -163,33 +169,16 @@ void ThirdPersonRig::Update(const CharacterState& actor, const InputState& input
     // ---- 2. 取当帧真实枢轴（不平滑）并做弹簧臂射线 ----
     const Vec3 pivot = PivotPoint(actor.position, cfg);
 
-    // ---- 2b. 遮挡规避：期望机位被挡住时，先在球面上抬高/横向绕开 ----
-    const bool userTurning = (std::fabs(input.lookYaw) + std::fabs(input.lookPitch)) > 1e-5f;
-    float targetPitch = 0.0f;
-    float targetYaw = 0.0f;
-    if (cfg.avoidEnabled && !userTurning) {
-        const Vec3 wantedDir = -ForwardFromYawPitch(yaw, pitch);
-        if (AllowedArmLength(pivot, wantedDir, desiredArmLength, cfg) <
-            desiredArmLength - 1e-3f) {
-            SearchAvoid(pivot, yaw, pitch, desiredArmLength, cfg, targetPitch, targetYaw);
-        }
+    // ---- 2b. 机位不因遮挡而改变：臂长/俯仰/方位一律用玩家指定的值 ----
+    // 遮挡只影响"淡出谁"，不影响"相机在哪"。唯一的例外是相机确实落在实体内部
+    // （极端情况，例如玩家挤在两堵墙之间），此时才兜底收臂到 0.8 m 下限。
+    const Vec3 direction = -ForwardFromYawPitch(yaw, pitch);  // 单位向量：枢轴 → 相机
+    const Vec3 wantedPos = pivot + direction * desiredArmLength;
+
+    float allowed = desiredArmLength;
+    if (CameraInsideSolid(wantedPos, cfg)) {
+        allowed = AllowedArmLength(pivot, direction, desiredArmLength, cfg);
     }
-    // 玩家一转视角就让位（输入优先）：目标归零 + 更快收敛，仍受每帧限速约束
-    const float avoidK = userTurning ? cfg.avoidSmoothK * cfg.avoidUserBoost : cfg.avoidSmoothK;
-    const float maxStep = Deg2Rad(cfg.avoidMaxSpeedDeg) * dt;
-    auto approach = [&](float current, float target) {
-        const float next = Lerp(current, target, ExpSmoothFactor(avoidK, dt));
-        return current + Clamp(next - current, -maxStep, maxStep);
-    };
-    avoidPitch = approach(avoidPitch, targetPitch);
-    avoidYaw = approach(avoidYaw, targetYaw);
-
-    const float effYaw = yaw + avoidYaw;
-    const float effPitch =
-        Clamp(pitch + avoidPitch, Deg2Rad(cfg.springPitchMin), Deg2Rad(cfg.springPitchMax));
-    const Vec3 direction = -ForwardFromYawPitch(effYaw, effPitch);  // 单位向量：枢轴 → 相机
-
-    const float allowed = AllowedArmLength(pivot, direction, desiredArmLength, cfg);
     armBlocked = allowed < desiredArmLength - 1e-3f;
 
     // ---- 3. 平滑只作用于臂长：收短 armShrinkK、伸张 armGrowK，都与帧率无关 ----
@@ -208,9 +197,12 @@ void ThirdPersonRig::Update(const CharacterState& actor, const InputState& input
     // ---- 5. LookAt 真实枢轴，枢轴必在画面中心 ----
     camera.lookAtValid = true;
     camera.lookAt = pivot;
-    camera.yaw = effYaw;
-    camera.pitch = effPitch;
+    camera.yaw = yaw;
+    camera.pitch = pitch;
     camera.fovY = cfg.exploreFov;
+
+    // ---- 6. 遮挡淡出：谁夹在枢轴与机位之间，就把谁淡出（机位本身不动）----
+    UpdateFade(pivot, camera.position, dt, cfg);
 }
 
 } // namespace lantern

@@ -69,50 +69,107 @@ TEST_CASE(相机_俯仰被限制在负80到70度) {
     std::printf("    俯仰钳制：%.0f° .. %.0f°\n", cfg.springPitchMin, cfg.springPitchMax);
 }
 
-TEST_CASE(相机_遮挡时优先抬高保持臂长) {
+TEST_CASE(相机_遮挡时臂长与俯仰保持不变) {
     GameConfig cfg;
     ThirdPersonRig rig;
-    // 矮方柱：顶面 2.0 m，挡住身后 1.5 m 的机位，但抬头能越过
+    // 矮方柱挡在身后 1.5 m：旧方案会抬高/收臂，新方案机位一点不动，只把柱子淡出
     rig.SetOccluders({Aabb::FromCenterExtents(Vec3(0.0f, 1.4f, -1.5f), Vec3(0.6f, 0.6f, 0.6f))});
     CharacterState actor;
     rig.SnapTo(actor.position, 0.0f, cfg);
-
-    const float restY = rig.camera.position.y;
+    const float basePitch = rig.pitch;
     for (int i = 0; i < 90; ++i) {
         InputState idle;
         rig.Update(actor, idle, 0.016f, cfg);
     }
-    // 臂长保持在 3.5 米量级：靠抬高机位越过遮挡，而不是拉近
-    CHECK(rig.armLength > cfg.springArmLength - 0.1f);
+    CHECK_NEAR(rig.armLength, cfg.springArmLength, 1e-3f);   // 臂长仍是 3.5
+    CHECK_NEAR(rig.pitch, basePitch, 1e-6f);                 // 俯仰不变
+    CHECK_NEAR(rig.yaw, 0.0f, 1e-6f);                        // 方位不变
     CHECK(!rig.armBlocked);
-    CHECK(rig.avoidPitch < Deg2Rad(-1.0f));  // pitch 更负 = 机位抬高
-    CHECK(rig.camera.position.y > restY + 0.3f);
-    // 机位沿球面挪动，但离枢轴仍是臂长
+    // 机位仍在球面上：枢轴 → 机位距离 = 臂长
     const Vec3 pivot = rig.PivotPoint(actor.position, cfg);
-    CHECK_NEAR((rig.camera.position - pivot).Length(), rig.armLength, 1e-3f);
-    std::printf("    矮柱遮挡：臂长 %.2f m（未收短），抬高 %.1f°，机位 y %.2f → %.2f\n",
-                rig.armLength, Rad2Deg(rig.avoidPitch), restY, rig.camera.position.y);
+    CHECK_NEAR((rig.camera.position - pivot).Length(), cfg.springArmLength, 1e-3f);
+    // 枢轴居中
+    const Mat4 vp = rig.camera.ViewMatrix() *
+                    rig.camera.ProjMatrix(16.0f / 9.0f, cfg.cameraNearPlane, cfg.cameraFarPlane);
+    const float x = pivot.x * vp.m[0] + pivot.y * vp.m[4] + pivot.z * vp.m[8] + vp.m[12];
+    const float y = pivot.x * vp.m[1] + pivot.y * vp.m[5] + pivot.z * vp.m[9] + vp.m[13];
+    const float w = pivot.x * vp.m[3] + pivot.y * vp.m[7] + pivot.z * vp.m[11] + vp.m[15];
+    CHECK(std::fabs(x / w) < 1e-5f);
+    CHECK(std::fabs(y / w) < 1e-5f);
+    std::printf("    遮挡：臂长 %.2f m、俯仰 %.1f°、方位 %.1f° 全部不变，NDC=(%.6f, %.6f)\n",
+                rig.armLength, Rad2Deg(rig.pitch), Rad2Deg(rig.yaw), x / w, y / w);
 }
 
-TEST_CASE(相机_抬高不够时横向绕开) {
+TEST_CASE(相机_淡出目标只包含夹在中间的道具) {
     GameConfig cfg;
     ThirdPersonRig rig;
-    // 又高又窄的一堵墙（顶 6 m）：抬头没用，但左右绕得开
-    rig.SetOccluders({Aabb::FromCenterExtents(Vec3(0.0f, 3.0f, -1.2f), Vec3(0.5f, 3.0f, 0.3f))});
+    // 0 号：正好挡在枢轴与机位之间；1 号：在侧面，不在视线上；2 号：在相机身后
+    rig.SetOccluders({
+        Aabb::FromCenterExtents(Vec3(0.0f, 1.4f, -1.5f), Vec3(0.6f, 0.6f, 0.6f)),
+        Aabb::FromCenterExtents(Vec3(3.0f, 1.4f, -1.5f), Vec3(0.6f, 0.6f, 0.6f)),
+        Aabb::FromCenterExtents(Vec3(0.0f, 1.4f, -6.0f), Vec3(0.6f, 0.6f, 0.6f)),
+    });
     CharacterState actor;
     rig.SnapTo(actor.position, 0.0f, cfg);
     for (int i = 0; i < 120; ++i) {
         InputState idle;
         rig.Update(actor, idle, 0.016f, cfg);
     }
-    CHECK(std::fabs(rig.avoidYaw) > Deg2Rad(5.0f));
-    CHECK(rig.armLength > cfg.springArmLength - 0.1f);
-    CHECK(!rig.armBlocked);
-    std::printf("    高墙遮挡：横向绕开 %.1f°、抬高 %.1f°，臂长 %.2f m\n", Rad2Deg(rig.avoidYaw),
-                Rad2Deg(rig.avoidPitch), rig.armLength);
+    const auto& alpha = rig.OccluderAlpha();
+    CHECK(alpha.size() == 3);
+    CHECK_NEAR(alpha[0], cfg.fadeMinAlpha, 1e-3f);   // 挡着的 → 淡出到最小透明度
+    CHECK_NEAR(alpha[1], 1.0f, 1e-6f);               // 侧面的 → 保持不透明
+    CHECK_NEAR(alpha[2], 1.0f, 1e-6f);               // 身后的 → 保持不透明
+    std::printf("    淡出目标：挡住的 %.2f，侧面/身后 %.2f / %.2f\n", alpha[0], alpha[1],
+                alpha[2]);
 }
 
-TEST_CASE(相机_无遮挡时行为与纯球面机位一致) {
+TEST_CASE(相机_淡出过渡有上限且进出都渐变) {
+    GameConfig cfg;
+    ThirdPersonRig rig;
+    rig.SetOccluders({Aabb::FromCenterExtents(Vec3(0.0f, 1.4f, -1.5f), Vec3(0.6f, 0.6f, 0.6f))});
+    CharacterState actor;
+    rig.SnapTo(actor.position, 0.0f, cfg);
+    // SnapTo 后已经算过一次淡出目标；这里从"完全不透明"开始观察完整过程
+    const float dt = 0.016f;
+    const float cap = cfg.fadeMaxStepPerSec * dt;
+
+    // 重新设置同一批遮挡物 → 透明度重置为 1，便于观察完整过渡
+    rig.SetOccluders({Aabb::FromCenterExtents(Vec3(0.0f, 1.4f, -1.5f), Vec3(0.6f, 0.6f, 0.6f))});
+    float prev = rig.OccluderAlpha()[0];
+    float maxStep = 0.0f;
+    int framesToMin = 0;
+    for (int i = 0; i < 120; ++i) {
+        InputState idle;
+        rig.Update(actor, idle, dt, cfg);
+        const float now = rig.OccluderAlpha()[0];
+        maxStep = std::max(maxStep, std::fabs(now - prev));
+        prev = now;
+        if (framesToMin == 0 && now <= cfg.fadeMinAlpha + 1e-3f) framesToMin = i + 1;
+    }
+    CHECK(maxStep <= cap + 1e-4f);                        // 单帧变化有上限
+    CHECK(rig.OccluderAlpha()[0] <= cfg.fadeMinAlpha + 1e-3f);
+    CHECK(framesToMin > 3);                               // 不是一帧闪掉
+    std::printf("    淡出：单帧最大 %.3f（上限 %.3f），%d 帧到达 %.2f（约 %.2f s）\n", maxStep,
+                cap, framesToMin, cfg.fadeMinAlpha, framesToMin * dt);
+
+    // 人物走开（遮挡物不动）：透明物体要平滑恢复，而不是立刻变实心
+    actor.position.z = -12.0f;
+    {
+        InputState idle;
+        rig.Update(actor, idle, dt, cfg);
+    }
+    const float afterOne = rig.OccluderAlpha()[0];
+    CHECK(afterOne > cfg.fadeMinAlpha && afterOne < 1.0f);   // 渐变回升
+    for (int i = 0; i < 300; ++i) {
+        InputState idle;
+        rig.Update(actor, idle, dt, cfg);
+    }
+    CHECK_NEAR(rig.OccluderAlpha()[0], 1.0f, 1e-3f);         // 最终恢复原状
+    std::printf("    恢复：一帧后 %.2f，之后回到 %.2f\n", afterOne, rig.OccluderAlpha()[0]);
+}
+
+TEST_CASE(相机_无遮挡时行为不变且全不透明) {
     GameConfig cfg;
     ThirdPersonRig rig;   // 没有遮挡物
     CharacterState actor;
@@ -121,94 +178,49 @@ TEST_CASE(相机_无遮挡时行为与纯球面机位一致) {
         InputState idle;
         rig.Update(actor, idle, 0.016f, cfg);
     }
-    CHECK_NEAR(rig.avoidPitch, 0.0f, 1e-6f);
-    CHECK_NEAR(rig.avoidYaw, 0.0f, 1e-6f);
     CHECK_NEAR(rig.armLength, cfg.springArmLength, 1e-4f);
     const Vec3 pivot = rig.PivotPoint(actor.position, cfg);
     const Vec3 expect = pivot - ForwardFromYawPitch(rig.yaw, rig.pitch) * rig.armLength;
     CHECK_NEAR((rig.camera.position - expect).Length(), 0.0f, 1e-4f);
-    std::printf("    无遮挡：规避偏移为 0，机位 = 枢轴 + 球面偏移（误差 %.5f m）\n",
+    CHECK(rig.OccluderAlpha().empty());
+    std::printf("    无遮挡：机位 = 枢轴 + 球面偏移（误差 %.5f m），无淡出对象\n",
                 (rig.camera.position - expect).Length());
 }
 
-TEST_CASE(相机_规避过渡平滑且单帧有上限) {
+TEST_CASE(相机_只在实体内部时才兜底收臂) {
     GameConfig cfg;
     ThirdPersonRig rig;
-    rig.SetOccluders({Aabb::FromCenterExtents(Vec3(0.0f, 1.4f, -1.5f), Vec3(0.6f, 0.6f, 0.6f))});
+    // 把相机想落的位置整个包住的盒子：这是"相机确实在实体里"的兜底分支
+    rig.SetOccluders({Aabb::FromCenterExtents(Vec3(0.0f, 1.6f, -3.4f), Vec3(0.8f, 0.8f, 0.8f))});
     CharacterState actor;
     rig.SnapTo(actor.position, 0.0f, cfg);
-
-    float prevPitch = rig.avoidPitch;
-    float prevYaw = rig.avoidYaw;
-    float maxPitchStep = 0.0f;
-    float maxYawStep = 0.0f;
-    for (int i = 0; i < 90; ++i) {
-        InputState idle;
-        rig.Update(actor, idle, 0.016f, cfg);
-        maxPitchStep = std::max(maxPitchStep, std::fabs(rig.avoidPitch - prevPitch));
-        maxYawStep = std::max(maxYawStep, std::fabs(rig.avoidYaw - prevYaw));
-        prevPitch = rig.avoidPitch;
-        prevYaw = rig.avoidYaw;
-    }
-    const float cap = Deg2Rad(cfg.avoidMaxSpeedDeg) * 0.016f + 1e-5f;
-    CHECK(maxPitchStep <= cap);
-    CHECK(maxYawStep <= cap);
-
-    // 玩家一转视角：让位（输入优先），规避角快速回零且不超限速
-    InputState turn;
-    turn.lookYaw = 0.02f;
-    rig.Update(actor, turn, 0.016f, cfg);
-    CHECK(std::fabs(rig.avoidPitch) < Deg2Rad(cfg.avoidPitchMaxDeg));
-    std::printf("    规避过渡：单帧最大 俯仰 %.2f°、横向 %.2f°（上限 %.2f°）\n",
-                Rad2Deg(maxPitchStep), Rad2Deg(maxYawStep), Rad2Deg(cap));
-}
-
-TEST_CASE(相机_规避时机位始终LookAt枢轴) {
-    GameConfig cfg;
-    ThirdPersonRig rig;
-    rig.SetOccluders({Aabb::FromCenterExtents(Vec3(0.0f, 1.8f, -1.4f), Vec3(1.2f, 1.8f, 0.3f))});
-    CharacterState actor;
-    rig.SnapTo(actor.position, 0.0f, cfg);
-
-    float worst = 0.0f;
-    for (int i = 0; i < 120; ++i) {
-        InputState idle;
-        if (i % 20 == 0) idle.lookYaw = 0.05f;   // 中途穿插玩家输入
-        rig.Update(actor, idle, 0.016f, cfg);
-        const Mat4 vp = rig.camera.ViewMatrix() *
-                        rig.camera.ProjMatrix(16.0f / 9.0f, cfg.cameraNearPlane, cfg.cameraFarPlane);
-        const Vec3 pivot = rig.PivotPoint(actor.position, cfg);
-        const float x = pivot.x * vp.m[0] + pivot.y * vp.m[4] + pivot.z * vp.m[8] + vp.m[12];
-        const float y = pivot.x * vp.m[1] + pivot.y * vp.m[5] + pivot.z * vp.m[9] + vp.m[13];
-        const float w = pivot.x * vp.m[3] + pivot.y * vp.m[7] + pivot.z * vp.m[11] + vp.m[15];
-        worst = std::max(worst, std::max(std::fabs(x / w), std::fabs(y / w)));
-    }
-    CHECK(worst < 1e-5f);
-    std::printf("    规避+输入混合 120 帧：枢轴 NDC 最大 %.7f\n", worst);
-}
-
-TEST_CASE(相机_遮挡收短不突破最小臂长) {
-    GameConfig cfg;
-    ThirdPersonRig rig;
-    // 方柱近面在枢轴背后 0.15 米（不包住枢轴）：命中距离 - 安全缝 = -0.05，
-    // 必须被压到 0.8 米下限，而不是 0.35 米
-    rig.SetOccluders({Aabb::FromCenterExtents(Vec3(0.0f, 1.1f, -0.45f), Vec3(0.6f, 0.6f, 0.3f))});
-    CharacterState actor;
-    rig.SnapTo(actor.position, 0.0f, cfg);
-    CHECK_NEAR(rig.armLength, cfg.armMinLength, 1e-4f);  // 直接吸附也不低于 0.8
-
-    for (int i = 0; i < 120; ++i) {
+    for (int i = 0; i < 240; ++i) {
         InputState idle;
         rig.Update(actor, idle, 0.016f, cfg);
     }
     CHECK(rig.armBlocked);
-    CHECK(rig.armLength >= cfg.armMinLength - 1e-4f);
-    CHECK_NEAR(rig.armLength, cfg.armMinLength, 1e-3f);
-    // 机位离枢轴必须 ≥ 0.8 米，不能挤到人物身上
+    CHECK(rig.armLength >= cfg.armMinLength - 1e-4f);    // 仍守住 0.8 m 下限
+    std::printf("    相机落在实体内部：兜底收臂到 %.2f m（下限 %.2f）\n", rig.armLength,
+                cfg.armMinLength);
+}
+
+TEST_CASE(相机_贴身方柱保持臂长并淡出) {
+    GameConfig cfg;
+    ThirdPersonRig rig;
+    // 方柱近面在枢轴背后 0.15 米：旧方案会掉到 0.35 m，新方案机位不动、把柱子淡出
+    rig.SetOccluders({Aabb::FromCenterExtents(Vec3(0.0f, 1.1f, -0.45f), Vec3(0.6f, 0.6f, 0.3f))});
+    CharacterState actor;
+    rig.SnapTo(actor.position, 0.0f, cfg);
+    for (int i = 0; i < 120; ++i) {
+        InputState idle;
+        rig.Update(actor, idle, 0.016f, cfg);
+    }
     const Vec3 pivot = rig.PivotPoint(actor.position, cfg);
-    CHECK((rig.camera.position - pivot).Length() >= cfg.armMinLength - 1e-3f);
-    std::printf("    贴身方柱：臂长稳定在 %.2f 米（下限 %.2f），机位到枢轴 %.2f 米\n",
-                rig.armLength, cfg.armMinLength, (rig.camera.position - pivot).Length());
+    CHECK_NEAR(rig.armLength, cfg.springArmLength, 1e-3f);
+    CHECK((rig.camera.position - pivot).Length() >= cfg.armMinLength);
+    CHECK_NEAR(rig.OccluderAlpha()[0], cfg.fadeMinAlpha, 1e-3f);
+    std::printf("    贴身方柱：臂长保持 %.2f m（不再 0.35），方柱淡出到 %.2f\n", rig.armLength,
+                rig.OccluderAlpha()[0]);
 }
 
 TEST_CASE(相机_不把角色自身当遮挡) {
@@ -353,27 +365,3 @@ TEST_CASE(相机_鼠标快扫不穿过方块) {
                 rig.camera.position.y, rig.camera.position.z);
 }
 
-TEST_CASE(相机_遮挡收短快_伸张慢) {
-    GameConfig cfg;
-    ThirdPersonRig rig;
-    rig.SetOccluders({Aabb::FromCenterExtents(Vec3(0.0f, 1.4f, -1.5f), Vec3(0.6f, 0.6f, 0.6f))});
-    CharacterState actor;
-    rig.SnapTo(actor.position, 0.0f, cfg);
-    InputState idle;
-
-    // 收短：k = 30，0.2 秒内基本贴到允许臂长
-    for (int i = 0; i < 12; ++i) rig.Update(actor, idle, 0.016f, cfg);
-    const float blockedArm = rig.armLength;
-    CHECK(blockedArm < 1.0f);
-
-    // 伸张：k = 4，0.13 秒只伸一小段（远不到满臂长），1.4 秒后才接近 3.5 米
-    rig.SetOccluders({});
-    for (int i = 0; i < 8; ++i) rig.Update(actor, idle, 0.016f, cfg);
-    const float afterShort = rig.armLength;
-    CHECK(afterShort > blockedArm);
-    CHECK(afterShort < cfg.springArmLength * 0.6f);   // 0.13 秒只伸约 40%
-    for (int i = 0; i < 90; ++i) rig.Update(actor, idle, 0.016f, cfg);
-    CHECK(rig.armLength > cfg.springArmLength - 0.15f);
-    std::printf("    收短到 %.2f 米 → 解除后 0.13 秒 %.2f 米 → 1.4 秒 %.2f 米（k=%.0f/%.0f）\n",
-                blockedArm, afterShort, rig.armLength, cfg.armShrinkK, cfg.armGrowK);
-}

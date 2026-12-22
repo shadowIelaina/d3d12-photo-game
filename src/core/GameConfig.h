@@ -36,15 +36,11 @@ struct GameConfig {
     float armShrinkK = 30.0f;           // 被遮挡时收短的平滑系数 k
     float armGrowK = 4.0f;              // 脱离遮挡后伸张的平滑系数 k
     float armShrinkMaxSpeed = 10.0f;    // 收短限速 m/s（防止转视角时臂长突跳）
-    // v0.3.9 遮挡规避：先在枢轴球面上找替代机位，最后才收臂（避免人物放大）
-    bool avoidEnabled = true;           // 总开关
-    float avoidPitchStepDeg = 4.0f;     // 抬高搜索步长（度）
-    float avoidPitchMaxDeg = 40.0f;     // 抬高上限（相对玩家俯仰，度）
-    float avoidYawStepDeg = 6.0f;       // 横向搜索步长（度，单侧）
-    float avoidYawMaxDeg = 60.0f;       // 横向最大偏角（度，单侧）
-    float avoidSmoothK = 6.0f;          // 抬高/绕开的平滑系数
-    float avoidUserBoost = 4.0f;        // 玩家转视角时让位的加速倍率（输入优先）
-    float avoidMaxSpeedDeg = 120.0f;    // 规避角的每帧限速（度/秒）
+    // v0.3.10 遮挡淡出：机位不动（保持臂长与角度），把挡在中间的道具淡出
+    float fadeMinAlpha = 0.25f;         // 淡出后的最小不透明度
+    float fadeSpeed = 9.0f;             // 淡入/淡出平滑系数 k（进出都渐变，不闪）
+    float fadeMaxStepPerSec = 4.0f;     // 透明度变化限速（单位/秒），约 0.3 s 走完 1→0.25
+    float fadeRayRadius = 0.22f;        // 遮挡检测线段半径（线段加粗，避免贴边漏判）
     float springPitchMin = -80.0f;      // 相机俯仰下限（度，避免 LookAt 上向量奇异）
     float springPitchMax = 70.0f;       // 相机俯仰上限（度）
     float exploreFov = 60.0f;           // 探索垂直 FOV

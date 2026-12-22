@@ -88,6 +88,10 @@ private:
         float emissive = 0.0f;
         UINT flags = 0;
         float distance = 0.0f;
+        // v0.3.10 遮挡淡出：fadeIndex 指向场景遮挡物（BuildOccluders 顺序），
+        // -1 = 永不淡出（角色/地面/天空都不是道具）。fade 是当前不透明度。
+        int fadeIndex = -1;
+        float fade = 1.0f;
     };
 
     void BuildStaticMeshes(GfxDevice& gfx, const SceneDefinition& scene);

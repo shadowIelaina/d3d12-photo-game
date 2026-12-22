@@ -150,6 +150,7 @@
 | `pivotNdc` / `showCenterDebug` | `F3` 居中调试用的枢轴 NDC 与开关状态 |
 | `nearZ` / `farZ` | 渲染投影使用的近远裁面（来自 `GameConfig`） |
 | `flying` / `feetHeight` | v0.3.8：是否飞行、脚底世界高度（HUD 显示） |
+| `occluderAlpha` | v0.3.10：与 `BuildOccluders(scene)` 顺序一致的遮挡物不透明度（1=不透明，已淡出=0.25），渲染层按包围盒归属贴到道具上 |
 | `camera` | 位置/偏航/俯仰/FOV |
 | `actorPosition`, `actorYaw` | 角色姿态（用于渲染模型） |
 | `inZone`, `canEnterPhoto` | 光圈判定与 F 提示 |

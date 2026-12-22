@@ -5,6 +5,8 @@
 
 #include "Renderer.h"
 
+#include "SceneTypes.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -100,7 +102,21 @@ void Renderer::BuildPropDrawItems(GfxDevice& gfx, const SceneDefinition& scene) 
     transparentItems_.clear();
     if (scene.props.empty()) return;
 
+    // 遮挡物列表（与逻辑层 BuildOccluders 完全一致），用于给道具标记"可淡出"
+    const std::vector<Aabb> occluders = BuildOccluders(scene);
+    auto fadeIndexOf = [&occluders](const Vec3& p) {
+        for (size_t i = 0; i < occluders.size(); ++i) {
+            const Aabb& b = occluders[i];
+            if (p.x >= b.min.x && p.x <= b.max.x && p.y >= b.min.y && p.y <= b.max.y &&
+                p.z >= b.min.z && p.z <= b.max.z) {
+                return static_cast<int>(i);
+            }
+        }
+        return -1;
+    };
+
     for (const PropPlacement& placement : scene.props) {
+        const int fadeIndex = fadeIndexOf(placement.position);
         const ModelAsset* model = assets_.Load(gfx, placement.model);
         if (model == nullptr) {
             stats_.greyboxFallback = true;
@@ -127,6 +143,7 @@ void Renderer::BuildPropDrawItems(GfxDevice& gfx, const SceneDefinition& scene) 
             item.roughness = material.roughness;
             item.emissive = placement.emissive > 0.0f ? placement.emissive : material.emissiveScale;
             item.flags = material.flags;
+            item.fadeIndex = fadeIndex;
             if ((material.flags & kMatTransparent) != 0) {
                 transparentItems_.push_back(item);
             } else {
@@ -341,7 +358,8 @@ void Renderer::DrawItem(GfxDevice& gfx, ID3D12GraphicsCommandList* list, const R
     constants.baseColor[0] = item.baseColor.x;
     constants.baseColor[1] = item.baseColor.y;
     constants.baseColor[2] = item.baseColor.z;
-    constants.baseColor[3] = 1.0f;
+    // 不透明通道用 screen-door 淡出：alpha < 1 时像素级抖动丢弃（见 Pbr.hlsl PSOpaque）
+    constants.baseColor[3] = item.fade;
     constants.material[0] = item.metallic;
     constants.material[1] = item.roughness;
     constants.material[2] = item.emissive;
@@ -445,6 +463,17 @@ void Renderer::DrawScene(GfxDevice& gfx, const SessionSnapshot& snapshot,
     frameOpaque_.insert(frameOpaque_.end(), opaqueItems_.begin(), opaqueItems_.end());
     frameOpaque_.insert(frameOpaque_.end(), characterItems_.begin(), characterItems_.end());
     frameTransparent_ = transparentItems_;
+    // v0.3.10：把逻辑层算好的遮挡透明度贴到对应道具上（淡入淡出都已在逻辑层平滑）
+    auto applyFade = [&snapshot](RenderItem& item) {
+        if (item.fadeIndex < 0 ||
+            static_cast<size_t>(item.fadeIndex) >= snapshot.occluderAlpha.size()) {
+            item.fade = 1.0f;
+            return;
+        }
+        item.fade = snapshot.occluderAlpha[static_cast<size_t>(item.fadeIndex)];
+    };
+    for (RenderItem& item : frameOpaque_) applyFade(item);
+    for (RenderItem& item : frameTransparent_) applyFade(item);
     SortDrawItems(camera.position);
 
     ID3D12GraphicsCommandList* list = gfx.CommandList();

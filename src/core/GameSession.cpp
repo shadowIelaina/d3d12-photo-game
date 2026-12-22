@@ -340,6 +340,7 @@ SessionSnapshot GameSession::BuildSnapshot() const {
     snap.hasResult = hasResult_ && snap.state == EGameState::Result;
     snap.result = result_;
     // v0.3.6：居中调试（F3）数据 + 渲染使用的近远裁面
+    snap.occluderAlpha = rig_.OccluderAlpha();
     snap.flying = actor_.flying;
     snap.feetHeight = actor_.position.y;
     snap.showCenterDebug = centerDebug_;
