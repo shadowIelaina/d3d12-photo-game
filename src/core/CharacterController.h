@@ -29,7 +29,8 @@ public:
 
     // 带地形处理的位移：先解穿插，再按台阶/坡度决定脚底高度。
     // 返回是否撞到了方块（作为墙），或因为坡度过陡被拒绝。
-    bool Move(CharacterState& state, const Vec3& displacement, const GameConfig& cfg) const;
+    bool Move(CharacterState& state, const Vec3& displacement, const GameConfig& cfg,
+              float dt = 1.0f / 60.0f) const;
 
     // 跳跃/飞行时的位移：只解 XZ 方向的穿墙，竖直位置由调用方积分（不吸到地面）
     bool MoveFree(CharacterState& state, const Vec3& displacement, const GameConfig& cfg) const;

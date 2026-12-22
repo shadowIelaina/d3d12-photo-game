@@ -67,13 +67,12 @@ Vec2 GameSession::PivotNdc() const {
 }
 
 float GameSession::ShakeRollDeg() const {
-    // 小幅旋转震屏：随速度放大，绕视线滚转（枢轴在视线上，投影坐标不变）
-    if (cfg_.shakeRollDeg <= 0.0f) return 0.0f;
-    const float speed = actor_.velocity.XZ().Length();
-    const float amp = cfg_.shakeRollDeg * Clamp(speed / std::max(cfg_.walkSpeed, 1e-3f), 0.0f, 1.0f);
-    if (amp <= 1e-4f) return 0.0f;
+    // v0.3.11：只有落地冲击才震屏（走路/跳跃上升/飞行一律 0）。
+    // 旧实现按速度乘正弦，走路时每帧都在滚转，观感就是"镜头抖"。
+    if (!cfg_.shakeEnabled || cfg_.shakeRollDeg <= 0.0f) return 0.0f;
+    if (landImpact_ <= 1e-4f) return 0.0f;
     const float phase = time_ * cfg_.shakeFrequency * 6.2831853f;
-    return amp * std::sin(phase);
+    return cfg_.shakeRollDeg * landImpact_ * std::sin(phase);
 }
 
 void GameSession::ClampAimCamera() {
@@ -154,21 +153,39 @@ void GameSession::UpdateExplore(float dt, const InputState& input) {
         const Vec3 step(actor_.velocity.x * dt, 0.0f, actor_.velocity.z * dt);
         // 空中/飞行只解 XZ 穿墙，不把角色吸回地面
         if (airborne) controller_.MoveFree(actor_, step, cfg_);
-        else controller_.Move(actor_, step, cfg_);
+        else controller_.Move(actor_, step, cfg_, dt);
         // 朝向跟随实际移动方向平滑转身
         const float targetYaw = YawFromDirection(actor_.velocity);
         const float delta = WrapAngle(targetYaw - actor_.yaw);
         actor_.yaw = WrapAngle(actor_.yaw + delta * ExpSmoothFactor(cfg_.turnSmooth, dt));
     }
 
-    // 落地：掉到地面/台面上就停住（飞行时不落地）
+    // 落地结算：只在下落中真正触地时结算，绝不在台阶平滑途中把脚底吸回目标高度
+    // （否则 CharacterController 的竖直限速会被这一帧抹掉，枢轴又变回逐帧跳变）。
     if (!actor_.flying) {
         const float landY = controller_.GroundHeightAt(actor_.position, actor_.position.y, cfg_);
-        if (actor_.position.y <= landY) {
+        const float drop = actor_.position.y - landY;
+        if (actor_.onGround) {
+            // 走出台面边缘：落差在台阶高度以内交给竖直平滑（慢慢落），超过就当悬空下落
+            if (drop > cfg_.stepHeight + 1e-3f) {
+                actor_.onGround = false;
+                actor_.verticalVelocity = 0.0f;
+            }
+        } else if (drop <= 1e-4f) {
+            const float fallSpeed = -actor_.verticalVelocity;
             actor_.position.y = landY;
             actor_.verticalVelocity = 0.0f;
+            if (fallSpeed > 1.0f) {
+                // 冲击强度按落速归一化：从台阶上走下来（≈1 m/s）几乎不震，跳下来才明显
+                landImpact_ = Clamp(fallSpeed / std::max(cfg_.shakeLandSpeed, 1e-3f), 0.0f, 1.0f);
+            }
             actor_.onGround = true;
         }
+    }
+    // 冲击衰减与帧率无关，约 0.5 s 归零
+    if (landImpact_ > 0.0f) {
+        landImpact_ *= std::exp(-cfg_.shakeDecay * dt);
+        if (landImpact_ < 1e-4f) landImpact_ = 0.0f;
     }
 
     rig_.Update(actor_, input, dt, cfg_);

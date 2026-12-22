@@ -488,3 +488,143 @@ TEST_CASE(相机_飞行时枢轴仍居中且跟到高处) {
     std::printf("    飞到 y=%.2f m：相机 y=%.2f m，枢轴 NDC=(%.6f, %.6f)\n", feet,
                 session.Camera().position.y, session.PivotNdc().x, session.PivotNdc().y);
 }
+
+// =============================================================================
+// v0.3.11 镜头抖动回归：匀速行走 / 上下台阶 / 震屏触发条件
+// =============================================================================
+TEST_CASE(相机_匀速行走逐帧差分连续无跳变) {
+    GameSession session(Greybox());
+    const GameConfig cfg = session.Config();
+    session.SetAspectRatio(16.0f / 9.0f);
+    session.SetPlayerPosition(Vec3(0.0f, 0.0f, -9.0f), 0.0f);
+
+    InputState walk;
+    walk.moveForward = 1.0f;
+    for (int i = 0; i < 30; ++i) session.Update(1.0f / 60.0f, walk);  // 先跑到匀速
+
+    Vec3 prevPos = session.Camera().position;
+    float prevYaw = session.Camera().yaw;
+    float prevPitch = session.Camera().pitch;
+    float prevStep = -1.0f;
+    float minStep = 1e9f;
+    float maxStep = 0.0f;
+    float maxSecondDiff = 0.0f;   // 相邻帧位移长度之差：二阶差分，跳变会在这里露头
+    float maxRoll = 0.0f;
+    float maxNdc = 0.0f;
+    for (int i = 0; i < 120; ++i) {
+        session.Update(1.0f / 60.0f, walk);
+        const SessionSnapshot snap = session.BuildSnapshot();
+        const Vec3 pos = snap.camera.position;
+        const float step = (pos - prevPos).Length();
+        if (prevStep >= 0.0f) maxSecondDiff = std::max(maxSecondDiff, std::fabs(step - prevStep));
+        prevStep = step;
+        minStep = std::min(minStep, step);
+        maxStep = std::max(maxStep, step);
+        // 没有鼠标输入，朝向必须逐帧一模一样（任何重算/一帧延迟都会在这里暴露）
+        CHECK_NEAR(snap.camera.yaw, prevYaw, 1e-6f);
+        CHECK_NEAR(snap.camera.pitch, prevPitch, 1e-6f);
+        maxRoll = std::max(maxRoll, std::fabs(snap.camera.rollDeg));
+        maxNdc = std::max(maxNdc, std::max(std::fabs(snap.pivotNdc.x), std::fabs(snap.pivotNdc.y)));
+        prevPos = pos;
+        prevYaw = snap.camera.yaw;
+        prevPitch = snap.camera.pitch;
+    }
+    CHECK_NEAR(maxStep, cfg.walkSpeed / 60.0f, 1e-4f);   // 一帧就走 3.2/60 米
+    CHECK_NEAR(maxStep, minStep, 1e-5f);                 // 逐帧步长一致：没有忽快忽慢
+    CHECK(maxSecondDiff < 1e-5f);                        // 二阶差分连续：没有跳变
+    CHECK_NEAR(maxRoll, 0.0f, 1e-6f);                    // 走路不震屏
+    CHECK(maxNdc < 1e-5f);                               // 枢轴仍居中
+    std::printf("    行走 120 帧：每帧位移 %.5f m（最小 %.5f）、二阶差分 %.2e m、"
+                "roll %.6f°、NDC %.2e\n",
+                maxStep, minStep, maxSecondDiff, maxRoll, maxNdc);
+}
+
+TEST_CASE(相机_上下台阶不闪且枢轴仍居中) {
+    // 在灰盒场景里加一级 0.25 m 的台阶（低于 stepHeight 0.3，可直接迈上去）
+    SceneDefinition scene = *FindScene("greybox_01");
+    Landmark stair;
+    stair.name = "测试台阶";
+    stair.bounds = Aabb::FromCenterExtents(Vec3(0.0f, 0.125f, -6.5f), Vec3(2.0f, 0.125f, 2.0f));
+    stair.color = Vec3(0.55f, 0.55f, 0.57f);
+    scene.landmarks.push_back(stair);
+
+    GameSession session(scene);
+    const GameConfig cfg = session.Config();
+    session.SetAspectRatio(16.0f / 9.0f);
+
+    InputState walk;
+    walk.moveForward = 1.0f;
+    float prevY = session.Camera().position.y;
+    float maxJump = 0.0f;
+    float maxNdc = 0.0f;
+    float maxY = 0.0f;
+    for (int i = 0; i < 150; ++i) {
+        session.Update(1.0f / 60.0f, walk);
+        const SessionSnapshot snap = session.BuildSnapshot();
+        maxJump = std::max(maxJump, std::fabs(snap.camera.position.y - prevY));
+        maxNdc = std::max(maxNdc, std::max(std::fabs(snap.pivotNdc.x), std::fabs(snap.pivotNdc.y)));
+        maxY = std::max(maxY, snap.camera.position.y);
+        prevY = snap.camera.position.y;
+    }
+    const float stepPerFrame = cfg.stepSmoothSpeed / 60.0f;
+    CHECK_NEAR(session.Character().position.y, 0.0f, 1e-3f);   // 已经走下台阶回到地面
+    CHECK(maxY > cfg.orbitPivotHeight);                        // 确实上过台阶
+    CHECK(maxJump <= stepPerFrame + 1e-3f);                    // 竖直变化被限速，不再单帧跳 0.25 m
+    CHECK(maxNdc < 1e-5f);                                     // 上下台阶时枢轴仍居中
+    std::printf("    走过台阶：机位单帧最大竖直变化 %.4f m（限速 %.4f）、最高 %.2f m、"
+                "NDC 最大 %.2e\n",
+                maxJump, stepPerFrame, maxY, maxNdc);
+}
+
+TEST_CASE(相机_震屏只在落地冲击时触发) {
+    GameSession session(Greybox());
+    const GameConfig cfg = session.Config();
+    CHECK(cfg.shakeEnabled);
+
+    for (int i = 0; i < 10; ++i) session.Update(1.0f / 60.0f, InputState{});
+    CHECK_NEAR(session.Camera().rollDeg, 0.0f, 1e-6f);      // 站着不动不抖
+
+    InputState walk;
+    walk.moveForward = 1.0f;
+    float maxWalkRoll = 0.0f;
+    for (int i = 0; i < 60; ++i) {
+        session.Update(1.0f / 60.0f, walk);
+        maxWalkRoll = std::max(maxWalkRoll, std::fabs(session.Camera().rollDeg));
+    }
+    CHECK_NEAR(maxWalkRoll, 0.0f, 1e-6f);                   // 正常走路不抖
+
+    InputState jump;
+    jump.moveForward = 1.0f;
+    jump.jump = true;
+    session.Update(1.0f / 60.0f, jump);                     // 起跳
+    jump.jump = false;
+    float airRoll = 0.0f;
+    float landRoll = 0.0f;
+    for (int i = 0; i < 180; ++i) {
+        session.Update(1.0f / 60.0f, jump);
+        const float roll = std::fabs(session.Camera().rollDeg);
+        if (session.Character().onGround) landRoll = std::max(landRoll, roll);
+        else airRoll = std::max(airRoll, roll);
+    }
+    CHECK_NEAR(airRoll, 0.0f, 1e-6f);                       // 上升/下落过程不抖
+    CHECK(landRoll > 0.0f);                                 // 落地才有冲击
+    CHECK(landRoll <= cfg.shakeRollDeg + 1e-4f);            // 且不超过配置上限
+
+    // 开关关掉：同样的落地也完全不抖
+    GameConfig quietCfg = cfg;
+    quietCfg.shakeEnabled = false;
+    GameSession quiet(Greybox(), quietCfg);
+    InputState quietJump;
+    quietJump.jump = true;
+    quiet.Update(1.0f / 60.0f, quietJump);
+    float maxQuietRoll = 0.0f;
+    for (int i = 0; i < 180; ++i) {
+        quiet.Update(1.0f / 60.0f, InputState{});
+        maxQuietRoll = std::max(maxQuietRoll, std::fabs(quiet.Camera().rollDeg));
+    }
+    CHECK(quiet.Character().onGround);
+    CHECK_NEAR(maxQuietRoll, 0.0f, 1e-6f);                  // shakeEnabled=false 时恒为 0
+    std::printf("    震屏：行走 %.4f°、空中 %.4f°、落地 %.3f°（上限 %.2f°）、"
+                "开关关闭 %.4f°\n",
+                maxWalkRoll, airRoll, landRoll, cfg.shakeRollDeg, maxQuietRoll);
+}

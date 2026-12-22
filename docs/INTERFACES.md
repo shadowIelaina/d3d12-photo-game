@@ -162,6 +162,17 @@
 | `hasResult`, `result` | 是否处于出分页与判定结果 |
 | **`actorSpeed01`** | v0.3.0：角色速度 / `sprintSpeed`，0–1；渲染层用它驱动飘带与身体摆动幅度 |
 
+### 2.5 角色控制器（`CharacterController`，v0.3.11 签名变更）
+
+| 方法 | 说明 |
+|---|---|
+| `bool Move(CharacterState&, const Vec3& displacement, const GameConfig&, float dt = 1.0f/60.0f)` | 带地形处理的位移。**v0.3.11 新增 `dt`**：脚底竖直方向按 `stepSmoothSpeed * dt` 限速靠拢目标地面高度，不再单帧吸附（旧调用点不传 `dt` 时按 60 fps 处理，行为可用） |
+| `bool MoveFree(CharacterState&, const Vec3& displacement, const GameConfig&)` | 跳跃/飞行的 XZ 解算，竖直分量由调用方积分 |
+
+`GameConfig` 新增字段：`stepSmoothSpeed`（脚底竖直限速，m/s）、`shakeEnabled` / `shakeRollDeg` /
+`shakeFrequency` / `shakeDecay` / `shakeLandSpeed`（落地冲击震屏的参数与总开关）。
+`camera.rollDeg` 在探索态**只有落地冲击**时才非 0。
+
 ---
 
 ## 3. 判定接口

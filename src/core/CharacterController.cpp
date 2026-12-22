@@ -87,7 +87,7 @@ Vec3 CharacterController::ResolvePenetration(const Vec3& position, float feetY,
 }
 
 bool CharacterController::Move(CharacterState& state, const Vec3& displacement,
-                               const GameConfig& cfg) const {
+                               const GameConfig& cfg, float dt) const {
     const Vec3 before = state.position;
     Vec3 target = before + displacement;
 
@@ -108,7 +108,14 @@ bool CharacterController::Move(CharacterState& state, const Vec3& displacement,
         return true;
     }
 
-    state.position = Vec3(resolved.x, groundY, resolved.z);
+    // 台阶/落差：脚底按 stepSmoothSpeed 靠拢目标地面高度，而不是单帧跳到位。
+    // 只影响竖直视觉平滑，horizontal 解算与坡度判定都用原始值。
+    float newY = groundY;
+    const float maxRise = std::max(cfg.stepSmoothSpeed, 1e-3f) * dt;
+    if (std::fabs(groundY - before.y) > maxRise) {
+        newY = before.y + (groundY > before.y ? maxRise : -maxRise);
+    }
+    state.position = Vec3(resolved.x, newY, resolved.z);
     return hit;
 }
 

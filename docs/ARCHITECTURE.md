@@ -369,6 +369,43 @@
 - **取舍**：淡出的是整个道具实例而不是被挡的那一小块，靠道具 AABB 归属到 `PropPlacement`，
   一个模型只有一个实例时精确；同一模型多次摆放也能各自独立淡出。
 
+### ADR-21：走路不抖 —— 震屏只留落地冲击，台阶竖直位移限速
+
+> v0.3.11 修复"人物移动时镜头抖"。抖动不是时序问题（帧序、快照、LookAt 都已核对），
+> 而是两条独立的"逐帧跳变"混进了枢轴和滚转角。
+
+- **根因 1（主因，滚转角）**：`GameSession::ShakeRollDeg()` 旧实现是
+  `shakeRollDeg * Clamp01(speed / walkSpeed) * sin(frequency * time)`，只要在走，滚转角就
+  逐帧变化（约 0.25° 量级、随加减速忽大忽小）。相机滚转绕视线，不改变枢轴 NDC，
+  所以 F3 居中一直是好的，掩盖了这个抖动。现在改成**只有落地冲击**才震：
+  - `landImpact_`（成员，0..1）在"下落中触地"那一帧按落速写入 `Clamp01(fallSpeed / shakeLandSpeed)`，
+    之后每帧 `*= exp(-shakeDecay * dt)`（帧率无关，约 0.5 s 归零）；
+  - `ShakeRollDeg() = shakeEnabled ? shakeRollDeg * landImpact_ * sin(2π·f·t) : 0`；
+  - 站立、正常行走、跳跃上升/下落、飞行时 `landImpact_` 恒为 0，滚转角恒为 0（实测 0.000000°）。
+  - 开关：`shakeEnabled`（总开关）、`shakeRollDeg`（幅度上限）、`shakeFrequency`、`shakeDecay`、
+    `shakeLandSpeed`（落速达到该值算满冲击）。
+- **根因 2（次因，枢轴高度）**：`CharacterController::Move` 旧实现最后一句是
+  `position.y = groundY`，迈上/走下 0.25 m 台阶时脚底**单帧**跳 0.25 m；`PivotPoint` 又严格取
+  当帧真实位置（ADR 规格要求不平滑），所以相机跟着单帧弹 0.25 m。现在竖直方向按
+  `stepSmoothSpeed`（2.5 m/s，60 fps = 每帧 4.2 cm）限速靠拢目标地面高度，
+  0.25 m 台阶分 6 帧迈上去；XZ 解算与坡度判定仍然用原始值，不受影响。
+  水平方向的 `ResolvePenetration`、`GroundHeightAt` 本身没有取整或重复吸附，平地行走 `y` 恒为 0。
+- **配套修正**：`GameSession::UpdateExplore` 的落地结算原来无条件
+  `if (position.y <= landY) position.y = landY`，会把刚被限速抬起的脚底又吸回目标高度，
+  让限速失效。现在只在"真的在空中（`onGround == false`）且已触地"时结算；
+  另外走出台面边缘时，落差超过 `stepHeight` 才转为重力下落，落差在台阶高度以内交给限速平滑。
+- **排除的怀疑点**（复核结论，不改代码）：
+  - 帧序：`UpdateSessionInput`（含 `session_->Update`）→ `BuildSnapshot` → `DrawScene`，
+    `rig_.Update` + `SyncCameraFromRig` 每帧各一次，不存在一帧延迟；
+  - `ThirdPersonRig::Update` 里 `camera.position = pivot + direction * armLength` 是纯代数关系，
+    没有位置滞后；臂长平滑（`armShrinkK/armGrowK`）只改标量，不混入位移；
+  - 淡出只改 `occluderAlpha`，与机位无关；
+  - `camera_.rollDeg` 在 `SyncCameraFromRig` 之后赋值，不覆盖机位。
+- **回归测试**（`tests/test_movement.cpp`）：`相机_匀速行走逐帧差分连续无跳变`（120 帧匀速，
+  逐帧位移二阶差分 < 1e-5 m、步长一致、滚转 0、NDC < 1e-5）、
+  `相机_上下台阶不闪且枢轴仍居中`（临时加一级 0.25 m 台阶，单帧竖直变化 ≤ 限速、NDC < 1e-5）、
+  `相机_震屏只在落地冲击时触发`（站立/行走/空中 0，落地 > 0 且 ≤ 上限，`shakeEnabled=false` 恒 0）。
+
 ---
 
 ## 3. 分层与依赖规则

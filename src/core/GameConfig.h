@@ -46,9 +46,17 @@ struct GameConfig {
     float exploreFov = 60.0f;           // 探索垂直 FOV
     float cameraNearPlane = 0.1f;       // 近裁面
     float cameraFarPlane = 500.0f;      // 远裁面
-    // 小幅旋转震屏：绕视线（枢轴所在的轴）滚转，枢轴始终留在画面中心
-    float shakeRollDeg = 0.25f;         // 满速移动时的最大滚转角度
-    float shakeFrequency = 9.0f;        // 抖动频率 Hz
+    // v0.3.11 震屏：只在"落地冲击"时触发一次并衰减，行走/跳跃上升/飞行一律不抖。
+    // 滚转绕视线（枢轴在轴上），所以震屏不影响 F3 的居中。
+    bool shakeEnabled = true;           // 总开关（关掉后 rollDeg 恒为 0）
+    float shakeRollDeg = 0.35f;         // 落地满冲击时的最大滚转角（度）
+    float shakeFrequency = 11.0f;       // 冲击抖动频率 Hz
+    float shakeDecay = 6.0f;            // 冲击衰减系数（1/s），约 0.5 s 归零
+    float shakeLandSpeed = 6.0f;        // 落地竖直速度达到该值算满冲击（m/s）
+    // v0.3.11 台阶/落差平滑：脚底向目标地面高度靠拢的最大速度（m/s）。
+    // 不这样处理的话，迈上 0.25 m 台阶会让枢轴单帧跳 0.25 m，相机跟着"闪"一下。
+    // 2.5 m/s = 60 fps 下每帧 4.2 cm，迈上 0.25 m 台阶约 0.1 s，肉眼是"抬脚"不是"闪"。
+    float stepSmoothSpeed = 2.5f;
     // v0.3.8 跳跃 / 飞行（探索态；数值改动只影响手感，不影响判定）
     float jumpSpeed = 4.2f;             // 跳跃初速度 m/s（约 0.63 m 高、0.6 s 滞空）
     float gravity = -14.0f;             // 重力加速度 m/s²

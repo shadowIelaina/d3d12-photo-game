@@ -92,6 +92,7 @@ private:
     CameraState camera_;
     Vec3 aimAnchor_{0.0f, 0.0f, 0.0f};
     bool centerDebug_ = false;                      // F3 居中调试覆盖层
+    float landImpact_ = 0.0f;                       // v0.3.11 落地冲击强度 1→0 衰减
     float photoFov_ = 45.0f;
     float time_ = 0.0f;
     float aspect_ = 16.0f / 9.0f;
