@@ -1,13 +1,13 @@
 #pragma once
 // =============================================================================
-// CameraRig.h —— 第三人称轨道相机（v0.3.6 按相机规格重写）
+// CameraRig.h —— 第三人称轨道相机（v0.3.7）
 //   - 居中：每帧取人物当帧真实枢轴（脚底 + orbitPivotHeight）作为 LookAt 目标，
 //     枢轴不做任何平滑 → 枢轴永远落在画面正中心（NDC 0,0）
-//   - 平滑只作用于臂长：被遮挡收短用 armSnapInFactor（k=30），脱离遮挡伸张用
-//     springLag（k=4）；机位 = 枢轴 + 偏移，不做位置滞后、不做速度前瞻
-//   - 遮挡：从枢轴沿机位方向做线段 vs AABB，命中就把臂收短并留 armCollisionPadding 间隙
-//   - 禁止：肩部横移、速度前瞻偏移、基于平滑枢轴的看向目标
-//   - 自由相机（V 调试视角）：允许肩偏移 / Q E 升降，按 yaw/pitch 朝向、不强制居中
+//   - 平滑只作用于臂长：被遮挡收短用 armShrinkK，脱离遮挡伸张用 armGrowK；
+//     收短额外限速（armShrinkMaxSpeed），避免转视角时臂长突跳
+//   - 臂长任何情况下都不低于 armMinLength（0.8 m），相机不会被挤到人物身上
+//   - 遮挡：从枢轴沿机位方向做线段 vs AABB；忽略把枢轴包在里面的盒子
+//     （角色自身 / 贴身道具），否则从内部起射线会得到无意义的近距离
 //   - 俯仰 springPitchMin..springPitchMax（默认 -80°..70°，避免 LookAt 上向量奇异）
 // =============================================================================
 #include <vector>
@@ -30,10 +30,6 @@ public:
 
     // 设置（来自 ini / 设置面板）
     void SetArmLength(float length, const GameConfig& cfg);
-    void SetShoulderOffset(float offset, const GameConfig& cfg);
-    // true = 轨道相机（默认探索）；false = 自由相机（V 调试视角）
-    void SetOrbit(bool orbit) { orbit_ = orbit; }
-    bool Orbit() const { return orbit_; }
 
     // 人物当帧真实枢轴：脚底位置 + 枢轴高度，无任何平滑
     Vec3 PivotPoint(const Vec3& actorPosition, const GameConfig& cfg) const;
@@ -41,20 +37,16 @@ public:
     CameraState camera;
     float yaw = 0.0f;
     float pitch = -0.14f;        // 默认略微俯视
-    float armLength = 3.5f;      // 当前实际臂长（含遮挡收短）
+    float armLength = 3.5f;      // 当前实际臂长（含遮挡收短，恒 ≥ armMinLength）
     float desiredArmLength = 3.5f;  // 玩家设定臂长（armMinLength..armMaxLength）
-    float shoulderOffset = 0.0f;    // 右肩偏移（仅自由相机生效，轨道相机恒为 0）
-    float heightOffset = 0.0f;      // 自由相机 Q/E 升降（轨道相机恒为 0）
     bool armBlocked = false;     // 本帧是否因遮挡被收短
 
 private:
-    // 考虑遮挡后允许的最大臂长
+    // 考虑遮挡后允许的最大臂长（已钳制到 armMinLength..armMaxLength）
     float AllowedArmLength(const Vec3& pivot, const Vec3& direction, float wanted,
                            const GameConfig& cfg) const;
 
     std::vector<Aabb> occluders_;
-    bool orbit_ = true;
-    float releaseTimer_ = 0.0f;  // 遮挡解除后"暂不拉远"的剩余时间（秒）
 };
 
 } // namespace lantern

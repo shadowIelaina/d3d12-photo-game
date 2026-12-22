@@ -16,8 +16,7 @@ TEST_CASE(设置_默认键位是WASD加ShiftCtrl) {
     CHECK((settings.Key(EAction::Walk)) == (vk::kControl));
     CHECK((settings.Key(EAction::EnterAim)) == (static_cast<int>('F')));
     CHECK((settings.Key(EAction::Shutter)) == (vk::kSpace));
-    CHECK((settings.Key(EAction::ToggleCameraMode)) == (static_cast<int>('V')));
-    CHECK(kActionCount == 13);
+    CHECK(kActionCount == 12);  // v0.3.7：删掉「切换视角」动作
 }
 
 TEST_CASE(设置_重绑定与非法键码) {
@@ -37,7 +36,6 @@ TEST_CASE(设置_ini往返一致) {
     a.SetKey(EAction::Shutter, vk::kEnter);
     a.lookSensitivity = 0.0035f;
     a.invertLookY = true;
-    a.shoulderOffset = -0.4f;
     a.armLength = 4.25f;
 
     const std::string ini = a.ToIni();
@@ -48,22 +46,19 @@ TEST_CASE(设置_ini往返一致) {
     }
     CHECK_NEAR(b.lookSensitivity, a.lookSensitivity, 1e-6f);
     CHECK((b.invertLookY) == (true));
-    CHECK_NEAR(b.shoulderOffset, a.shoulderOffset, 1e-4f);
     CHECK_NEAR(b.armLength, a.armLength, 1e-4f);
-    std::printf("    ini 往返：%d 个键位 + 4 项视图参数一致\n", kActionCount);
+    std::printf("    ini 往返：%d 个键位 + 3 项视图参数一致\n", kActionCount);
 }
 
 TEST_CASE(设置_ini越界值被钳制) {
     AppSettings s;
     const std::string ini =
-        "[view]\nLookSensitivity=99\nInvertY=1\nShoulderOffset=-9\nArmLength=42\n";
+        "[view]\nLookSensitivity=99\nInvertY=1\nArmLength=42\n";
     CHECK(s.FromIni(ini));
     CHECK_NEAR(s.lookSensitivity, 0.02f, 1e-6f);
     CHECK((s.invertLookY) == (true));
-    CHECK_NEAR(s.shoulderOffset, -1.0f, 1e-4f);
     CHECK_NEAR(s.armLength, 5.0f, 1e-4f);   // 轨道臂长上限 5 m
-    std::printf("    越界值钳制：灵敏度 %.2f，肩偏移 %.1f，臂长 %.1f\n", s.lookSensitivity,
-                s.shoulderOffset, s.armLength);
+    std::printf("    越界值钳制：灵敏度 %.2f，臂长 %.1f\n", s.lookSensitivity, s.armLength);
 }
 
 TEST_CASE(设置_坏行被忽略且保留默认) {

@@ -7,7 +7,6 @@
 //   [view]
 //   LookSensitivity=0.0022
 //   InvertY=0
-//   ShoulderOffset=0.45
 //   ArmLength=3.6
 // =============================================================================
 #include "AppSettings.h"
@@ -20,13 +19,13 @@ namespace lantern {
 namespace {
 
 const char* const kActionNames[kActionCount] = {
-    "前进", "后退", "左移", "右移", "冲刺", "慢走", "进拍照", "快门", "重拍", "暂停", "上升", "下降",
-    "切换视角",
+    "前进", "后退", "左移", "右移", "冲刺", "慢走", "进拍照", "快门", "重拍", "暂停", "上升",
+    "下降",
 };
 
 const char* const kActionIniKeys[kActionCount] = {
     "Forward", "Back", "Left", "Right", "Sprint", "Walk", "EnterAim", "Shutter", "Retake", "Pause",
-    "Rise", "Lower", "ToggleCameraMode",
+    "Rise", "Lower",
 };
 
 std::string Trim(const std::string& text) {
@@ -110,10 +109,9 @@ bool AppSettings::SetKey(EAction action, int virtualKey) {
 }
 
 void AppSettings::ResetToDefaults() {
-    keys = {{'W', 'S', 'A', 'D', vk::kShift, vk::kControl, 'F', vk::kSpace, 'R', 'P', 'E', 'Q', 'V'}};
+    keys = {{'W', 'S', 'A', 'D', vk::kShift, vk::kControl, 'F', vk::kSpace, 'R', 'P', 'E', 'Q'}};
     lookSensitivity = 0.0022f;
     invertLookY = false;
-    shoulderOffset = 0.45f;
     armLength = 3.5f;   // 与 GameConfig::springArmLength 一致
 }
 
@@ -121,8 +119,6 @@ void AppSettings::ClampValues() {
     if (!(lookSensitivity > 0.0f)) lookSensitivity = 0.0022f;
     if (lookSensitivity < 0.0002f) lookSensitivity = 0.0002f;
     if (lookSensitivity > 0.02f) lookSensitivity = 0.02f;
-    if (shoulderOffset < -1.0f) shoulderOffset = -1.0f;
-    if (shoulderOffset > 1.2f) shoulderOffset = 1.2f;
     if (armLength < 0.8f) armLength = 0.8f;   // 轨道相机臂长 0.8..5 m
     if (armLength > 5.0f) armLength = 5.0f;
 }
@@ -142,7 +138,6 @@ std::string AppSettings::ToIni() const {
     out += buffer;
     std::snprintf(buffer, sizeof(buffer), "InvertY=%d\n", invertLookY ? 1 : 0);
     out += buffer;
-    std::snprintf(buffer, sizeof(buffer), "ShoulderOffset=%.3f\n", shoulderOffset);
     out += buffer;
     std::snprintf(buffer, sizeof(buffer), "ArmLength=%.3f\n", armLength);
     out += buffer;
@@ -185,9 +180,6 @@ bool AppSettings::FromIni(const std::string& text) {
             readAnything = true;
         } else if (EqualsIgnoreCase(name, "InvertY")) {
             invertLookY = std::atoi(value.c_str()) != 0;
-            readAnything = true;
-        } else if (EqualsIgnoreCase(name, "ShoulderOffset")) {
-            shoulderOffset = static_cast<float>(std::atof(value.c_str()));
             readAnything = true;
         } else if (EqualsIgnoreCase(name, "ArmLength")) {
             armLength = static_cast<float>(std::atof(value.c_str()));

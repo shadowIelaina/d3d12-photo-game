@@ -33,9 +33,9 @@ struct GameConfig {
     float armMaxLength = 5.0f;          // 滚轮推远极限 m
     float armZoomStep = 0.5f;           // 滚轮每格臂长变化 m
     float armCollisionPadding = 0.2f;   // 遮挡收短时保留的安全间隙 m
-    float armSnapInFactor = 30.0f;      // 被遮挡时收短的平滑系数 k
-    float springLag = 4.0f;             // 脱离遮挡后伸张的平滑系数 k
-    float armReleaseDelay = 0.0f;       // 迟滞窗口（规格未要求，默认关闭）
+    float armShrinkK = 30.0f;           // 被遮挡时收短的平滑系数 k
+    float armGrowK = 4.0f;              // 脱离遮挡后伸张的平滑系数 k
+    float armShrinkMaxSpeed = 10.0f;    // 收短限速 m/s（防止转视角时臂长突跳）
     float springPitchMin = -80.0f;      // 相机俯仰下限（度，避免 LookAt 上向量奇异）
     float springPitchMax = 70.0f;       // 相机俯仰上限（度）
     float exploreFov = 60.0f;           // 探索垂直 FOV
@@ -44,16 +44,8 @@ struct GameConfig {
     // 小幅旋转震屏：绕视线（枢轴所在的轴）滚转，枢轴始终留在画面中心
     float shakeRollDeg = 0.25f;         // 满速移动时的最大滚转角度
     float shakeFrequency = 9.0f;        // 抖动频率 Hz
-    // 自由相机（V 调试视角）用的额外自由度
-    float springFocusHeight = 1.1f;     // 调试视角注视点高度
-    float shoulderOffsetDefault = 0.45f;  // 右肩偏移初值 m（仅调试视角）
-    float shoulderOffsetMin = -1.0f;    // 右肩偏移下限（负值 = 左肩）
-    float shoulderOffsetMax = 1.2f;     // 右肩偏移上限
     float lookSensitivityDefault = 0.0022f;  // 鼠标灵敏度（弧度/像素）
     bool invertLookYDefault = false;    // Y 轴反转
-    float debugHeightSpeed = 1.6f;      // 调试视角 Q/E 升降速度 m/s
-    float debugHeightMin = -1.0f;       // 相对默认机位的升降下限 m
-    float debugHeightMax = 2.5f;        // 升降上限 m
 
     // ---------------- 拍照模式 ----------------
     float photoFovMin = 20.0f;          // 拍照 FOV 下限（v0.2.0：25 → 20）

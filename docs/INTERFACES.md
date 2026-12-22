@@ -124,7 +124,6 @@
 | `bool ReturnToExplore()` | `Aim` / `Result` | 回探索，弹簧臂复位 |
 | `bool TogglePause()` | `Explore/Aim/Result` 或 `Pause` | 暂停/恢复 |
 | `bool AdjustFov(float deltaDeg)` | `Aim` | 钳制到 20–100，返回是否变化 |
-| `bool ToggleCameraMode()` | `Explore` | 轨道相机 ⇄ 自由视角（调试） |
 | `bool ToggleCenterDebug()` | 任意 | `F3` 居中调试开关，返回是否开启 |
 | `Vec2 PivotNdc()` | 任意 | 枢轴点经 View×Proj + 透视除法的 NDC（应接近 0,0） |
 
@@ -135,7 +134,6 @@
 | 方法 | 说明 |
 |---|---|
 | `EGameState State()` | 当前状态 |
-| `ECameraMode CameraMode()` | 探索相机模式：`Follow`（默认轨道相机）/ `Debug`（自由视角调试） |
 | `bool InShootingZone()` | 角色是否在光圈内（水平距离） |
 | `Vec3 AimAnchor()` | 6 米球心（首次进入拍照的相机位置） |
 | `const CameraState& Camera()` | 当前相机 |
@@ -149,7 +147,6 @@
 | 字段 | 说明 |
 |---|---|
 | `state` | 当前状态 |
-| `cameraMode` | v0.3.6：探索相机模式（`Follow` = 轨道相机，枢轴恒在画面中心） |
 | `pivotNdc` / `showCenterDebug` | `F3` 居中调试用的枢轴 NDC 与开关状态 |
 | `nearZ` / `farZ` | 渲染投影使用的近远裁面（来自 `GameConfig`） |
 | `camera` | 位置/偏航/俯仰/FOV |

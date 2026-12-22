@@ -142,10 +142,9 @@ TEST_CASE(移动_相机跟着角色走且相对机位不变) {
                 session.Character().position.z, offset2.x, offset2.y, offset2.z);
 }
 
-TEST_CASE(相机模式_默认轨道相机_枢轴恒在画面中心) {
+TEST_CASE(轨道相机_枢轴恒在画面中心) {
     GameSession session(Greybox());
     const GameConfig cfg = session.Config();
-    CHECK(session.CameraMode() == ECameraMode::Follow);
     session.SetAspectRatio(16.0f / 9.0f);
 
     // 进场景第一帧：枢轴 NDC 就是 (0,0)
@@ -160,8 +159,6 @@ TEST_CASE(相机模式_默认轨道相机_枢轴恒在画面中心) {
         input.lookYaw = (i % 3 == 0) ? 0.03f : 0.0f;
         input.lookPitch = (i % 5 == 0) ? 0.02f : 0.0f;
         input.armZoom = (i % 7 == 0) ? ((i % 14 == 0) ? 1.0f : -1.0f) : 0.0f;
-        input.moveUp = 1.0f;          // 轨道相机应忽略
-        input.shoulderDelta = 0.1f;   // 轨道相机应忽略
         session.Update(0.016f, input);
         const Vec2 ndc = session.PivotNdc();
         worst = std::max(worst, std::max(std::fabs(ndc.x), std::fabs(ndc.y)));
@@ -175,7 +172,7 @@ TEST_CASE(相机模式_默认轨道相机_枢轴恒在画面中心) {
                 worst * 0.5f * 1920.0f, session.BuildSnapshot().armLength);
 }
 
-TEST_CASE(相机模式_参数符合相机规格) {
+TEST_CASE(轨道相机_参数符合相机规格) {
     GameSession session(Greybox());
     const GameConfig cfg = session.Config();
     CHECK_NEAR(cfg.orbitPivotHeight, 1.1f, 1e-4f);
@@ -188,8 +185,9 @@ TEST_CASE(相机模式_参数符合相机规格) {
     CHECK_NEAR(cfg.springPitchMax, 70.0f, 1e-4f);
     CHECK_NEAR(cfg.cameraNearPlane, 0.1f, 1e-6f);
     CHECK_NEAR(cfg.cameraFarPlane, 500.0f, 1e-3f);
-    CHECK_NEAR(cfg.armSnapInFactor, 30.0f, 1e-4f);
-    CHECK_NEAR(cfg.springLag, 4.0f, 1e-4f);
+    CHECK_NEAR(cfg.armShrinkK, 30.0f, 1e-4f);
+    CHECK_NEAR(cfg.armGrowK, 4.0f, 1e-4f);
+    CHECK_NEAR(cfg.armShrinkMaxSpeed, 10.0f, 1e-4f);
     CHECK_NEAR(cfg.armCollisionPadding, 0.2f, 1e-4f);
 
     // 帧率无关：144/60/30 fps 同一时刻的机位差
@@ -213,47 +211,11 @@ TEST_CASE(相机模式_参数符合相机规格) {
                 (a - b).Length() * 1000.0f, (a - c).Length() * 1000.0f);
 }
 
-TEST_CASE(相机模式_自由视角才允许肩偏移与升降) {
-    GameSession session(Greybox());
-    CHECK(session.ToggleCameraMode());
-    CHECK(session.CameraMode() == ECameraMode::Debug);
-
-    // 自由相机：肩偏移 + Q/E 升降生效
-    InputState shoulder;
-    shoulder.shoulderDelta = 0.2f;
-    for (int i = 0; i < 6; ++i) session.Update(0.016f, shoulder);
-    const float xAfter = session.Camera().position.x;
-    CHECK(std::fabs(xAfter) > 0.5f);
-
-    InputState up;
-    up.moveUp = 1.0f;
-    const float heightBefore = session.Camera().position.y;
-    for (int i = 0; i < 20; ++i) session.Update(0.016f, up);
-    const float heightAfter = session.Camera().position.y;
-    CHECK(heightAfter > heightBefore + 0.2f);
-
-    // 切回轨道相机：肩偏移与升降被强制归零，枢轴回到画面中心
-    CHECK(session.ToggleCameraMode());
-    for (int i = 0; i < 5; ++i) session.Update(0.016f, InputState{});
-    // 回到轨道相机：升降被清零，机位高度 = 枢轴高 + 臂长 * sin(8°)
-    CHECK_NEAR(session.Camera().position.y,
-               session.Config().orbitPivotHeight +
-                   session.BuildSnapshot().armLength * std::sin(Deg2Rad(8.0f)),
-               0.05f);
-    CHECK(std::fabs(session.PivotNdc().x) < 1e-5f);
-    CHECK(std::fabs(session.PivotNdc().y) < 1e-5f);
-    std::printf("    自由视角可肩偏移(x=%.2f)、可升降(%.2f→%.2f m)；切回轨道后 y=%.2f、NDC=(%.6f, %.6f)\n",
-                xAfter, heightBefore, heightAfter, session.Camera().position.y,
-                session.PivotNdc().x, session.PivotNdc().y);
-}
-
-TEST_CASE(相机模式_拍照态不能切换且返回后仍居中) {
+TEST_CASE(相机模式_拍照态用定点机位且返回后仍居中) {
     GameSession session(Greybox());
     session.SetPlayerPosition(Vec3(0.0f, 0.0f, 0.0f), 0.0f);  // 定点机位中心
     CHECK(session.EnterAim());
-    CHECK(!session.ToggleCameraMode());  // 拍照态机位独立，切模式无意义
-    CHECK(session.CameraMode() == ECameraMode::Follow);
-    CHECK(!session.Camera().lookAtValid);  // 拍照相机是自由相机
+    CHECK(!session.Camera().lookAtValid);  // 拍照相机是自由相机（定点机位）
     CHECK_NEAR(session.Camera().fovY, session.Config().photoFovDefault, 1e-4f);  // 瞄准 45°
 
     CHECK(session.ReturnToExplore());

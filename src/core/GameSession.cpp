@@ -49,15 +49,6 @@ Vec3 GameSession::PivotPoint() const {
     return rig_.PivotPoint(actor_.position, cfg_);
 }
 
-bool GameSession::ToggleCameraMode() {
-    // 拍照态的机位是独立的定点取景相机，切模式没有意义
-    if (fsm_.State() != EGameState::Explore) return false;
-    cameraMode_ = (cameraMode_ == ECameraMode::Follow) ? ECameraMode::Debug : ECameraMode::Follow;
-    rig_.SetOrbit(cameraMode_ == ECameraMode::Follow);
-    SyncCameraFromRig();
-    return true;
-}
-
 bool GameSession::ToggleCenterDebug() {
     centerDebug_ = !centerDebug_;
     return centerDebug_;
@@ -145,7 +136,6 @@ void GameSession::UpdateExplore(float dt, const InputState& input) {
         actor_.yaw = WrapAngle(actor_.yaw + delta * ExpSmoothFactor(cfg_.turnSmooth, dt));
     }
 
-    rig_.SetOrbit(cameraMode_ == ECameraMode::Follow);
     rig_.Update(actor_, input, dt, cfg_);
     SyncCameraFromRig();
     camera_.rollDeg = ShakeRollDeg();
@@ -250,11 +240,6 @@ void GameSession::SetArmLength(float length) {
     SyncCameraFromRig();
 }
 
-void GameSession::SetShoulderOffset(float offset) {
-    rig_.SetShoulderOffset(offset, cfg_);
-    SyncCameraFromRig();
-}
-
 void GameSession::SetAspectRatio(float aspect) {
     aspect_ = Clamp(aspect, 0.5f, 3.0f);
 }
@@ -284,7 +269,6 @@ JudgeInput GameSession::BuildJudgeInput() const {
 SessionSnapshot GameSession::BuildSnapshot() const {
     SessionSnapshot snap;
     snap.state = fsm_.State();
-    snap.cameraMode = cameraMode_;
     snap.camera = camera_;
     snap.actorPosition = actor_.position;
     snap.actorYaw = actor_.yaw;
@@ -324,15 +308,9 @@ SessionSnapshot GameSession::BuildSnapshot() const {
 
     switch (snap.state) {
         case EGameState::Explore:
-            if (cameraMode_ == ECameraMode::Debug) {
-                snap.hint = snap.inZone
-                                ? "自由视角（调试）：右键环绕 · 滚轮缩放 · Q/E 升降 · [ ] 肩偏移 · 已就位，按 F 拍照 · V 回轨道相机"
-                                : "自由视角（调试）：右键环绕 · 滚轮缩放 · Q/E 升降 · [ ] 肩偏移 · V 回轨道相机";
-            } else {
-                snap.hint = snap.inZone
-                                ? "轨道相机：右键环绕 · 滚轮 0.8-5 m · 枢轴始终居中 · 按 F 拍照（V 自由视角）"
-                                : "轨道相机：右键环绕 · 滚轮 0.8-5 m · 走到地面光圈中央按 F（V 自由视角）";
-            }
+            snap.hint = snap.inZone
+                            ? "轨道相机：右键环绕 · 滚轮 0.8-5 m · 枢轴恒居中 · 按 F 进入拍照"
+                            : "轨道相机：右键环绕 · 滚轮 0.8-5 m · 走到地面光圈中央按 F";
             break;
         case EGameState::Aim:
             snap.hint = "鼠标取景 · WASD 微调（0.8 m/s，6 米内）· 滚轮变焦 20°-100° · 空格快门 · Esc 返回";

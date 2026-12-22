@@ -34,12 +34,6 @@ public:
     bool TogglePause();       // Explore/Aim/Result <-> Pause
     bool AdjustFov(float deltaDegrees);  // 仅拍照模式，钳制到 photoFovMin..photoFovMax（20..100）
 
-    // ---- 探索相机模式（v0.3.6）----
-    // 默认 Follow = 轨道相机：鼠标环绕 / 滚轮 0.8..5 m，枢轴点始终在画面正中心；
-    // Debug = 自由相机：额外允许 Q/E 升降、肩偏移，按 yaw/pitch 朝向、不强制居中。
-    bool ToggleCameraMode();
-    ECameraMode CameraMode() const { return cameraMode_; }
-
     // 居中调试开关（F3）：在 HUD 上输出枢轴的 NDC 坐标
     bool ToggleCenterDebug();
     bool CenterDebugOn() const { return centerDebug_; }
@@ -50,7 +44,6 @@ public:
     void SetAspectRatio(float aspect);
     // 设置面板 / ini：弹簧臂长度与右肩偏移
     void SetArmLength(float length);
-    void SetShoulderOffset(float offset);
     void SetPlayerPosition(const Vec3& position, float yaw);
 
     // ---- 只读访问 ----
@@ -98,7 +91,6 @@ private:
     CharacterState actor_;
     CameraState camera_;
     Vec3 aimAnchor_{0.0f, 0.0f, 0.0f};
-    ECameraMode cameraMode_ = ECameraMode::Follow;  // 默认轨道相机
     bool centerDebug_ = false;                      // F3 居中调试覆盖层
     float photoFov_ = 45.0f;
     float time_ = 0.0f;

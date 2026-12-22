@@ -2,7 +2,7 @@
 // =============================================================================
 // AppSettings.h —— 可重绑定按键 + 视图参数（纯逻辑，不接触任何平台 API）
 // 目的：
-//   - 键位、灵敏度、Y 轴反转、右肩偏移、臂长集中在这里；
+//   - 键位、灵敏度、Y 轴反转、臂长集中在这里；
 //   - ToIni/FromIni 是纯字符串函数，Linux 上可以直接测试；
 //   - Windows 层只负责读写文件、把虚拟键码喂给输入映射。
 // 注意：虚拟键码用数值常量，core 层不引入 windows.h。
@@ -40,9 +40,8 @@ enum class EAction {
     Shutter,      // 空格
     Retake,       // R
     Pause,        // P
-    Rise,         // E（调试视角：上升 / 拍照模式上升）
-    Lower,        // Q（调试视角：下降 / 拍照模式下降）
-    ToggleCameraMode,  // V（锁定跟随 ⇄ 调试视角）
+    Rise,         // E（拍照模式上升）
+    Lower,        // Q（拍照模式下降）
     Count
 };
 
@@ -55,12 +54,11 @@ const char* VirtualKeyName(int virtualKey); // 87 → "W"，0x20 → "Space"
 struct AppSettings {
     // 默认：WASD / Shift / Ctrl / F / 空格 / R / P / E / Q / V
     std::array<int, kActionCount> keys{{
-        'W', 'S', 'A', 'D', vk::kShift, vk::kControl, 'F', vk::kSpace, 'R', 'P', 'E', 'Q', 'V',
+        'W', 'S', 'A', 'D', vk::kShift, vk::kControl, 'F', vk::kSpace, 'R', 'P', 'E', 'Q',
     }};
     float lookSensitivity = 0.0022f;  // 弧度/像素
     bool invertLookY = false;
-    float shoulderOffset = 0.45f;
-    float armLength = 3.6f;
+    float armLength = 3.5f;
 
     int Key(EAction action) const;
     // 非法键码（<=0 或 >255）会被忽略，返回是否真的改了

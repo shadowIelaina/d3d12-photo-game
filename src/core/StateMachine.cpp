@@ -20,10 +20,6 @@ bool IsPhotoState(EGameState state) {
            state == EGameState::Result;
 }
 
-const char* CameraModeLabel(ECameraMode mode) {
-    return mode == ECameraMode::Debug ? "自由视角" : "轨道相机";
-}
-
 const char* JudgeStepName(EJudgeStep step) {
     switch (step) {
         case EJudgeStep::Distance: return "距离";

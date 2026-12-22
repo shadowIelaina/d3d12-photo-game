@@ -16,13 +16,11 @@ void Settle(ThirdPersonRig& rig, const CharacterState& actor, const InputState& 
     once.lookYaw = input.lookYaw;
     once.lookPitch = input.lookPitch;
     once.armZoom = input.armZoom;
-    once.shoulderDelta = input.shoulderDelta;
     for (int i = 0; i < frames; ++i) {
         // 缩放/肩偏移只在第一帧给一次，避免累积成整数倍
         InputState step = once;
         if (i > 0) {
             step.armZoom = 0.0f;
-            step.shoulderDelta = 0.0f;
         }
         rig.Update(actor, step, 0.016f, cfg);
     }
@@ -98,41 +96,83 @@ TEST_CASE(相机_遮挡时自动拉近) {
     std::printf("    遮挡收短到 %.2f 米，去掉遮挡后恢复到 %.2f 米\n", 0.75f, rig.armLength);
 }
 
-TEST_CASE(相机_轨道相机忽略肩偏移_自由相机才生效) {
+TEST_CASE(相机_遮挡收短不突破最小臂长) {
     GameConfig cfg;
     ThirdPersonRig rig;
+    // 方柱近面在枢轴背后 0.15 米（不包住枢轴）：命中距离 - 安全缝 = -0.05，
+    // 必须被压到 0.8 米下限，而不是 0.35 米
+    rig.SetOccluders({Aabb::FromCenterExtents(Vec3(0.0f, 1.1f, -0.45f), Vec3(0.6f, 0.6f, 0.3f))});
     CharacterState actor;
     rig.SnapTo(actor.position, 0.0f, cfg);
-    CHECK(rig.Orbit());
+    CHECK_NEAR(rig.armLength, cfg.armMinLength, 1e-4f);  // 直接吸附也不低于 0.8
 
-    // 轨道相机：规格禁止肩部横移，肩偏移被强制归零
-    rig.SetShoulderOffset(1.0f, cfg);
     for (int i = 0; i < 120; ++i) {
         InputState idle;
         rig.Update(actor, idle, 0.016f, cfg);
     }
-    CHECK_NEAR(rig.shoulderOffset, 0.0f, 1e-4f);
-    CHECK_NEAR(rig.camera.position.x, 0.0f, 1e-3f);
-    CHECK_NEAR(rig.armLength, cfg.springArmLength, 0.05f);
+    CHECK(rig.armBlocked);
+    CHECK(rig.armLength >= cfg.armMinLength - 1e-4f);
+    CHECK_NEAR(rig.armLength, cfg.armMinLength, 1e-3f);
+    // 机位离枢轴必须 ≥ 0.8 米，不能挤到人物身上
+    const Vec3 pivot = rig.PivotPoint(actor.position, cfg);
+    CHECK((rig.camera.position - pivot).Length() >= cfg.armMinLength - 1e-3f);
+    std::printf("    贴身方柱：臂长稳定在 %.2f 米（下限 %.2f），机位到枢轴 %.2f 米\n",
+                rig.armLength, cfg.armMinLength, (rig.camera.position - pivot).Length());
+}
 
-    // 自由相机（V 调试视角）：肩偏移作用在注视点上，臂长不受污染
-    rig.SetOrbit(false);
-    rig.SetShoulderOffset(1.0f, cfg);
-    for (int i = 0; i < 120; ++i) {
+TEST_CASE(相机_不把角色自身当遮挡) {
+    GameConfig cfg;
+    ThirdPersonRig rig;
+    // 角色自身碰撞体（含枢轴）被塞进遮挡列表：必须忽略，臂长保持默认
+    const Vec3 actorPos(0.0f, 0.0f, 0.0f);
+    const Aabb self = Aabb::FromCenterExtents(actorPos + Vec3(0.0f, 0.9f, 0.0f),
+                                              Vec3(0.55f, 0.9f, 0.55f));
+    rig.SetOccluders({self});
+    CharacterState actor;
+    actor.position = actorPos;
+    rig.SnapTo(actorPos, 0.0f, cfg);
+    CHECK_NEAR(rig.armLength, cfg.springArmLength, 1e-4f);
+    for (int i = 0; i < 60; ++i) {
         InputState idle;
         rig.Update(actor, idle, 0.016f, cfg);
     }
-    CHECK_NEAR(rig.shoulderOffset, 1.0f, 1e-4f);
-    CHECK(rig.camera.position.x > 0.8f);
-    CHECK_NEAR(rig.armLength, cfg.springArmLength, 0.05f);
+    CHECK(!rig.armBlocked);
+    CHECK_NEAR(rig.armLength, cfg.springArmLength, 1e-3f);
+    std::printf("    自身碰撞体被忽略：臂长 %.2f 米（默认 %.2f）\n", rig.armLength,
+                cfg.springArmLength);
+}
 
-    // 超出范围要被钳制
-    rig.SetShoulderOffset(99.0f, cfg);
-    CHECK_NEAR(rig.shoulderOffset, cfg.shoulderOffsetMax, 1e-4f);
-    rig.SetArmLength(99.0f, cfg);
-    CHECK_NEAR(rig.desiredArmLength, cfg.armMaxLength, 1e-4f);
-    std::printf("    轨道相机肩偏移归零、x = 0.00；自由相机 x = %.2f，臂长仍为 %.2f 米\n",
-                rig.camera.position.x, rig.armLength);
+TEST_CASE(相机_旋转时臂长平滑且不低于下限) {
+    GameConfig cfg;
+    ThirdPersonRig rig;
+    // 4 根方柱围在四周：转到任何方向都会被挡住，用来压测收短过程
+    rig.SetOccluders({
+        Aabb::FromCenterExtents(Vec3(0.0f, 1.2f, -1.0f), Vec3(0.5f, 1.2f, 0.3f)),
+        Aabb::FromCenterExtents(Vec3(1.0f, 1.2f, 0.0f), Vec3(0.3f, 1.2f, 0.5f)),
+        Aabb::FromCenterExtents(Vec3(0.0f, 1.2f, 1.0f), Vec3(0.5f, 1.2f, 0.3f)),
+        Aabb::FromCenterExtents(Vec3(-1.0f, 1.2f, 0.0f), Vec3(0.3f, 1.2f, 0.5f)),
+    });
+    CharacterState actor;
+    rig.SnapTo(actor.position, 0.0f, cfg);
+
+    // 用 2 秒转满 360°（60 fps），逐帧检查：不突跳、不越界
+    InputState spin;
+    spin.lookYaw = Deg2Rad(360.0f) / 120.0f;
+    float minArm = rig.armLength;
+    float maxShrinkStep = 0.0f;
+    float prev = rig.armLength;
+    for (int i = 0; i < 120; ++i) {
+        rig.Update(actor, spin, 1.0f / 60.0f, cfg);
+        minArm = std::min(minArm, rig.armLength);
+        maxShrinkStep = std::max(maxShrinkStep, prev - rig.armLength);  // 只管收短
+        prev = rig.armLength;
+    }
+    CHECK(minArm >= cfg.armMinLength - 1e-4f);
+    CHECK(minArm <= cfg.armMaxLength + 1e-4f);
+    // 单帧收短量不超过 限速 * dt
+    CHECK(maxShrinkStep <= cfg.armShrinkMaxSpeed / 60.0f + 1e-3f);
+    std::printf("    旋转 360°：最小臂长 %.2f 米，单帧最大收短 %.3f 米（限速 %.1f m/s → %.3f）\n",
+                minArm, maxShrinkStep, cfg.armShrinkMaxSpeed, cfg.armShrinkMaxSpeed / 60.0f);
 }
 
 TEST_CASE(相机_走路时相对机位恒定不漂) {
@@ -244,5 +284,5 @@ TEST_CASE(相机_遮挡收短快_伸张慢) {
     for (int i = 0; i < 90; ++i) rig.Update(actor, idle, 0.016f, cfg);
     CHECK(rig.armLength > cfg.springArmLength - 0.15f);
     std::printf("    收短到 %.2f 米 → 解除后 0.13 秒 %.2f 米 → 1.4 秒 %.2f 米（k=%.0f/%.0f）\n",
-                blockedArm, afterShort, rig.armLength, cfg.armSnapInFactor, cfg.springLag);
+                blockedArm, afterShort, rig.armLength, cfg.armShrinkK, cfg.armGrowK);
 }

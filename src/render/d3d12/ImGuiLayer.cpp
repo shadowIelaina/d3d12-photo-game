@@ -189,13 +189,6 @@ void ImGuiLayer::DrawHud(GameSession& session, const SessionSnapshot& snapshot) 
     ImGui::TextColored(StateColor(snapshot.state), u8"%s", StateLabel(snapshot.state));
     ImGui::SameLine();
     ImGui::TextDisabled(u8"｜FOV %.1f°", snapshot.fov);
-    if (snapshot.state == EGameState::Explore) {
-        ImGui::SameLine();
-        const bool debugView = snapshot.cameraMode == ECameraMode::Debug;
-        ImGui::TextColored(debugView ? ImVec4(0.95f, 0.70f, 0.40f, 1.0f)
-                                     : ImVec4(0.48f, 0.85f, 0.62f, 1.0f),
-                           u8"｜视角：%s", CameraModeLabel(snapshot.cameraMode));
-    }
 
     // ---- 目标卡 ----
     ImGui::Separator();
@@ -210,15 +203,9 @@ void ImGuiLayer::DrawHud(GameSession& session, const SessionSnapshot& snapshot) 
     ImGui::TextDisabled(u8"｜距离 %.2f m　方位 %.0f°", snapshot.distanceToSubject,
                         snapshot.azimuthDeg);
     if (snapshot.state == EGameState::Explore) {
-        if (snapshot.cameraMode == ECameraMode::Debug) {
-            ImGui::TextDisabled(u8"臂长 %.2f m %s　俯仰 %.0f°　（自由视角：滚轮 0.8-5 米，[ ] 肩偏移）",
-                                snapshot.armLength,
-                                snapshot.armBlocked ? u8"· 被遮挡已收短" : u8"", snapshot.pitchDeg);
-        } else {
-            ImGui::TextDisabled(u8"臂长 %.2f m %s　俯仰 %.0f°　（轨道：枢轴 1.10 m 恒在画面中心）",
-                                snapshot.armLength,
-                                snapshot.armBlocked ? u8"· 被遮挡已收短" : u8"", snapshot.pitchDeg);
-        }
+        ImGui::TextDisabled(u8"臂长 %.2f m %s　俯仰 %.0f°　（轨道：枢轴 1.10 m 恒在画面中心）",
+                            snapshot.armLength,
+                            snapshot.armBlocked ? u8"· 被遮挡已收短" : u8"", snapshot.pitchDeg);
         // F3 居中调试：枢轴 NDC（x/y 接近 0 表示严格居中）
         if (snapshot.showCenterDebug) {
             const float px = snapshot.pivotNdc.x * 0.5f * ImGui::GetIO().DisplaySize.x;
@@ -359,13 +346,8 @@ void ImGuiLayer::DrawHud(GameSession& session, const SessionSnapshot& snapshot) 
     }
 
     ImGui::Separator();
-    const bool debugView = snapshot.cameraMode == ECameraMode::Debug;
-    ImGui::TextDisabled(u8"WASD 移动　Shift 冲刺　Ctrl 慢走　V 切换 轨道相机/自由视角");
-    if (debugView) {
-        ImGui::TextDisabled(u8"自由视角：按住右键环绕　滚轮缩放 0.8-5 米　Q/E 升降　[ ] 肩偏移");
-    } else {
-        ImGui::TextDisabled(u8"轨道相机：右键环绕　滚轮 0.8-5 米　枢轴点恒在画面正中（F3 看 NDC）");
-    }
+    ImGui::TextDisabled(u8"WASD 移动　Shift 冲刺　Ctrl 慢走");
+    ImGui::TextDisabled(u8"轨道相机：按住右键环绕　滚轮缩放臂长 0.8-5 米　枢轴点恒在画面正中");
     ImGui::TextDisabled(u8"拍照：滚轮调 FOV　F 进拍照　空格 快门　R 重拍　Esc 返回　P 暂停　F1 设置　F3 居中调试");
     ImGui::TextDisabled(u8"%.1f FPS", ImGui::GetIO().Framerate);
 
@@ -405,20 +387,14 @@ void ImGuiLayer::DrawSettingsWindow(GameSession& session, AppSettings& settings,
         }
         ImGui::Checkbox(u8"Y 轴反转", &settings.invertLookY);
 
-        float shoulder = settings.shoulderOffset;
-        if (ImGui::SliderFloat(u8"右肩偏移", &shoulder, -1.0f, 1.2f, u8"%.2f m")) {
-            settings.shoulderOffset = shoulder;
-            settings.ClampValues();
-        }
         float arm = settings.armLength;
         if (ImGui::SliderFloat(u8"弹簧臂长度", &arm, 0.8f, 5.0f, u8"%.2f m")) {
             settings.armLength = arm;
             settings.ClampValues();
         }
         ImGui::TextDisabled(u8"俯仰范围 -80°..70°，FOV 20°..100°（进拍照默认 45°）");
-        ImGui::TextDisabled(u8"臂长/肩偏移/灵敏度在这里改；轨道相机不用肩偏移，自由视角（V）才生效");
+        ImGui::TextDisabled(u8"臂长/灵敏度在这里改；轨道相机不使用肩偏移（枢轴恒居中）");
         session.SetArmLength(settings.armLength);
-        session.SetShoulderOffset(settings.shoulderOffset);
     }
 
     if (ImGui::CollapsingHeader(u8"渲染管线（答辩可逐层拆）")) {

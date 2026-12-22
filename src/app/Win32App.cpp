@@ -182,10 +182,8 @@ bool Win32App::Initialize() {
     session_ = std::make_unique<GameSession>(*scene);
     session_->SetAspectRatio(gfx_.Aspect());
     session_->SetArmLength(settings_.armLength);
-    session_->SetShoulderOffset(settings_.shoulderOffset);
-    log::Info("视图设置：灵敏度 %.4f，Y 轴反转 %s，右肩偏移 %.2f 米，弹簧臂 %.2f 米",
-              settings_.lookSensitivity, settings_.invertLookY ? "开" : "关",
-              settings_.shoulderOffset, settings_.armLength);
+    log::Info("视图设置：灵敏度 %.4f，Y 轴反转 %s，弹簧臂 %.2f 米", settings_.lookSensitivity,
+              settings_.invertLookY ? "开" : "关", settings_.armLength);
 
     const std::wstring shaderDir = ExecutableDirectory() + L"\\shaders";
     if (assetsRoot_.empty()) {
@@ -281,9 +279,6 @@ void Win32App::UpdateSessionInput(float dt) {
         input.sprint = IsKeyDown(settings_.Key(EAction::Sprint));
         input.walk = IsKeyDown(settings_.Key(EAction::Walk));
 
-        // 右肩偏移： [ 左移 / ] 右移（也可以直接在设置面板里拖）
-        if (IsKeyDown(VK_OEM_4)) input.shoulderDelta -= 1.2f * dt;
-        if (IsKeyDown(VK_OEM_6)) input.shoulderDelta += 1.2f * dt;
     }
 
     UpdateMouseCapture();
@@ -301,7 +296,7 @@ void Win32App::UpdateSessionInput(float dt) {
         }
     }
 
-    // 滚轮：探索模式缩放弹簧臂（2..6 米），拍照模式调 FOV
+    // 滚轮：探索模式缩放弹簧臂（0.8..5 米），拍照模式调 FOV
     if (session_->State() == EGameState::Explore) {
         input.armZoom = pendingZoom_;
     } else {
@@ -325,11 +320,6 @@ void Win32App::HandleActionKeys() {
         log::Info("居中调试：%s（枢轴 NDC = %.5f, %.5f）", on ? "开" : "关",
                   session_->PivotNdc().x, session_->PivotNdc().y);
     }
-    if (WasKeyPressed(settings_.Key(EAction::ToggleCameraMode))) {
-        if (session_->ToggleCameraMode()) {
-            log::Info("探索视角切换为：%s", CameraModeLabel(session_->CameraMode()));
-        }
-    }
     if (WasKeyPressed(VK_ESCAPE)) {
         if (session_->State() == EGameState::Aim || session_->State() == EGameState::Result) {
             session_->ReturnToExplore();
@@ -338,7 +328,7 @@ void Win32App::HandleActionKeys() {
 }
 
 void Win32App::UpdateMouseCapture() {
-    // 轨道相机 / 拍照 / 自由视角都用右键环绕，按住时抓鼠标
+    // 轨道相机 / 拍照都用右键环绕，按住时抓鼠标
     const bool wantCapture = (GetForegroundWindow() == hwnd_) && IsKeyDown(VK_RBUTTON);
     if (wantCapture && !capturingMouse_) {
         const POINT center = ClientCenter();
