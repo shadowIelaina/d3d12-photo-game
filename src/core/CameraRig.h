@@ -1,11 +1,14 @@
 #pragma once
 // =============================================================================
-// CameraRig.h —— 第三人称弹簧臂（v0.2.0）
+// CameraRig.h —— 第三人称弹簧臂（v0.2.0，v0.3.4 补「跟随」）
 //   - 弹簧臂长度可缩放：滚轮 2..6 m（config 可调）
 //   - 右肩偏移：把相机沿"右"方向平移，方便取景时不被角色挡住
 //   - 遮挡检测：从注视点沿机位方向做线段 vs AABB，命中就把臂收短，
-//     收短用更快的平滑系数（armSnapInFactor），恢复用常规 springLag
-//   - 俯仰 -60°..70°，帧率无关的指数平滑（低帧率不抖，便于测试）
+//     收短用更快的平滑系数（armSnapInFactor），恢复用常规 springLag；
+//     解除遮挡后先按 armReleaseDelay 保持一小段，避免绕柱时逐帧抽动
+//   - 跟随人物：目标速度前馈的一阶解析解，拖尾 = v/springLag 与帧率无关；
+//     平滑出的机位再沿真实射线做一次遮挡钳制，鼠标快扫也不会扫进方块
+//   - 俯仰 -60°..70°（帧率无关的指数平滑，低帧率不抖，便于测试）
 // =============================================================================
 #include <vector>
 
@@ -45,8 +48,16 @@ private:
     // 考虑遮挡后允许的最大臂长
     float AllowedArmLength(const Vec3& focus, const Vec3& direction, float wanted,
                            const GameConfig& cfg) const;
+    // 跟随人物：把机位平滑到 ideal（目标速度前馈，拖尾 = v/k 与帧率无关）
+    void Follow(const Vec3& ideal, const Vec3& actorPosition, float k, float dt);
+    // 把"实际机位"沿 注视点→相机 的真实射线收短到遮挡允许的长度；返回是否被收短
+    bool ClampToOccluders(const Vec3& focus, const GameConfig& cfg);
 
     std::vector<Aabb> occluders_;
+    Vec3 prevIdeal_{};           // 上一帧的理想机位（跟随平滑的基准）
+    Vec3 prevActorPosition_{};   // 上一帧角色位置（用位移估目标速度）
+    bool followValid_ = false;   // false = 下一帧直接吸附到 ideal（传送/初始化）
+    float releaseTimer_ = 0.0f;  // 遮挡解除后"暂不拉远"的剩余时间（秒）
 };
 
 } // namespace lantern

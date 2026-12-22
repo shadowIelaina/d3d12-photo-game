@@ -90,6 +90,50 @@ void ThirdPersonRig::SnapTo(const Vec3& actorPosition, float actorYaw, const Gam
     camera.yaw = yaw;
     camera.pitch = pitch;
     camera.fovY = cfg.exploreFov;
+
+    // 传送/初始化：下一帧跟随直接吸附，不要从上一次机位慢慢飘过来
+    followValid_ = false;
+    releaseTimer_ = 0.0f;
+}
+
+void ThirdPersonRig::Follow(const Vec3& ideal, const Vec3& actorPosition, float k, float dt) {
+    if (dt <= 1e-6f) return;  // 零帧长：保持不动，避免吸附造成一次跳变
+    if (!followValid_) {
+        camera.position = ideal;
+        prevIdeal_ = ideal;
+        prevActorPosition_ = actorPosition;
+        followValid_ = true;
+        return;
+    }
+
+    // 一阶跟随的解析解：目标在 dt 内按"上一帧测到的速度"匀速移动时
+    //   c(t) = T(t) - v/k + (c0 - T0 + v/k) * e^(-k*t)
+    // 稳态拖尾恰好是 v/k，与 dt 无关。直接用 Lerp(c, T, 1-e^(-k*dt)) 的话，
+    // 拖尾会变成 v*dt*(1-a)/a，帧率越低拖得越短（30 fps 比 144 fps 少 4 cm），
+    // 走路时相机和角色的距离会随帧率变化。
+    // 速度只取角色位移：鼠标环绕、滚轮缩放带来的机位跳变仍走普通平滑
+    const Vec3 targetVelocity = (actorPosition - prevActorPosition_) * (1.0f / dt);
+    const Vec3 trail = targetVelocity * (1.0f / k);
+    const float decay = std::exp(-k * dt);
+    camera.position = ideal - trail + (camera.position - prevIdeal_ + trail) * decay;
+
+    prevIdeal_ = ideal;
+    prevActorPosition_ = actorPosition;
+}
+
+bool ThirdPersonRig::ClampToOccluders(const Vec3& focus, const GameConfig& cfg) {
+    // 平滑出来的机位不一定在"注视点→理想机位"这条射线上（鼠标快扫时更明显），
+    // 所以这里按 注视点→实际机位 再收短一次，保证贴墙/绕柱都不穿模。
+    const Vec3 offset = camera.position - focus;
+    const float length = offset.Length();
+    if (length < 1e-4f) return false;
+
+    const Vec3 direction = offset / length;
+    const float allowed = AllowedArmLength(focus, direction, length, cfg);
+    if (allowed >= length - 1e-3f) return false;
+
+    camera.position = focus + direction * allowed;
+    return true;
 }
 
 void ThirdPersonRig::Update(const CharacterState& actor, const InputState& input, float dt,
@@ -114,16 +158,29 @@ void ThirdPersonRig::Update(const CharacterState& actor, const InputState& input
     const Vec3 direction = wanted > 1e-4f ? offset / wanted : Vec3(0.0f, 0.0f, -1.0f);
 
     const float allowed = AllowedArmLength(focus, direction, wanted, cfg);
-    armBlocked = allowed < wanted - 1e-3f;
+    const bool blocked = allowed < wanted - 1e-3f;
+    armBlocked = blocked;
+
+    // 遮挡迟滞：解除遮挡后先保持当前臂长一小段（armReleaseDelay），
+    // 否则绕着方柱走时会在"收短-拉远"之间逐帧来回切换，看上去像相机在抽动。
+    float armTarget = allowed;
+    if (blocked) {
+        releaseTimer_ = cfg.armReleaseDelay;
+    } else if (releaseTimer_ > 0.0f) {
+        releaseTimer_ = std::max(0.0f, releaseTimer_ - dt);
+        armTarget = armLength;  // 迟滞窗口内按住不动
+    }
 
     // 被墙挡住时"快速收短"，脱离遮挡后"缓慢拉远"，这是第三人称相机的常规做法
-    const float armFactor = armBlocked ? cfg.armSnapInFactor : cfg.springLag;
-    armLength = Lerp(armLength, allowed, ExpSmoothFactor(armFactor, dt));
+    const float armFactor = blocked ? cfg.armSnapInFactor : cfg.springLag;
+    armLength = Lerp(armLength, armTarget, ExpSmoothFactor(armFactor, dt));
     armLength = Clamp(armLength, 0.35f, cfg.armMaxLength);
 
-    const Vec3 desired = focus + direction * armLength + Vec3(0.0f, cfg.springArmHeight, 0.0f);
-    const float posFactor = armBlocked ? cfg.armSnapInFactor : cfg.springLag;
-    camera.position = Lerp(camera.position, desired, ExpSmoothFactor(posFactor, dt));
+    const Vec3 ideal = focus + direction * armLength + Vec3(0.0f, cfg.springArmHeight, 0.0f);
+    Follow(ideal, actor.position, armFactor, dt);
+    // 兜底：平滑出的机位再按真实射线收短一次，贴墙/快扫都不会穿模
+    if (ClampToOccluders(focus, cfg)) armBlocked = true;
+
     camera.yaw = yaw;
     camera.pitch = pitch;
     camera.fovY = cfg.exploreFov;
