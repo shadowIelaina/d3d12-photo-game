@@ -433,8 +433,10 @@ void Renderer::DrawScene(GfxDevice& gfx, const SessionSnapshot& snapshot,
 
     const CameraState& camera = snapshot.camera;
     const Vec3 cameraForward = camera.Forward();
-    BuildFrameConstants(gfx, snapshot, scene, cameraForward);
+    // 必须先更新光源矩阵再写帧常量：BuildFrameConstants 会读 shadow_.ViewProj()，
+    // 顺序反了的话首帧用的是单位矩阵（等于所有物体都落在阴影里、第一帧偏黑）
     shadow_.UpdateMatrices(scene);
+    BuildFrameConstants(gfx, snapshot, scene, cameraForward);
 
     RefreshCharacterItems(snapshot);
 
