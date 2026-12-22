@@ -30,30 +30,30 @@ void Settle(ThirdPersonRig& rig, const CharacterState& actor, const InputState& 
 
 } // namespace
 
-TEST_CASE(相机_滚轮缩放被限制在2到6米) {
+TEST_CASE(相机_滚轮缩放被限制在零点八到五米) {
     GameConfig cfg;
     ThirdPersonRig rig;
     CharacterState actor;
     rig.SnapTo(actor.position, 0.0f, cfg);
-    CHECK_NEAR(rig.desiredArmLength, 3.6f, 1e-4f);
+    CHECK_NEAR(rig.desiredArmLength, cfg.springArmLength, 1e-4f);
 
     // 连续往同一方向滚 60 格，确认不会越过下限
     InputState zoomIn;
     zoomIn.armZoom = 1.0f;
     for (int i = 0; i < 60; ++i) rig.Update(actor, zoomIn, 0.016f, cfg);
     CHECK_NEAR(rig.desiredArmLength, cfg.armMinLength, 1e-4f);
-    CHECK_NEAR(rig.armLength, cfg.armMinLength, 0.02f);
+    CHECK_NEAR(rig.armLength, cfg.armMinLength, 0.15f);  // 臂长平滑收敛中
 
     InputState zoomOut;
     zoomOut.armZoom = -1.0f;
     for (int i = 0; i < 60; ++i) rig.Update(actor, zoomOut, 0.016f, cfg);
     CHECK_NEAR(rig.desiredArmLength, cfg.armMaxLength, 1e-4f);
-    CHECK_NEAR(rig.armLength, cfg.armMaxLength, 0.02f);
+    CHECK_NEAR(rig.armLength, cfg.armMaxLength, 0.15f);
     std::printf("    缩放钳制：%.1f .. %.1f 米（最终 %.2f）\n", cfg.armMinLength,
                 cfg.armMaxLength, rig.armLength);
 }
 
-TEST_CASE(相机_俯仰被限制在负60到70度) {
+TEST_CASE(相机_俯仰被限制在负80到70度) {
     GameConfig cfg;
     ThirdPersonRig rig;
     CharacterState actor;
@@ -98,12 +98,25 @@ TEST_CASE(相机_遮挡时自动拉近) {
     std::printf("    遮挡收短到 %.2f 米，去掉遮挡后恢复到 %.2f 米\n", 0.75f, rig.armLength);
 }
 
-TEST_CASE(相机_右肩偏移作用在注视点) {
+TEST_CASE(相机_轨道相机忽略肩偏移_自由相机才生效) {
     GameConfig cfg;
     ThirdPersonRig rig;
     CharacterState actor;
     rig.SnapTo(actor.position, 0.0f, cfg);
+    CHECK(rig.Orbit());
 
+    // 轨道相机：规格禁止肩部横移，肩偏移被强制归零
+    rig.SetShoulderOffset(1.0f, cfg);
+    for (int i = 0; i < 120; ++i) {
+        InputState idle;
+        rig.Update(actor, idle, 0.016f, cfg);
+    }
+    CHECK_NEAR(rig.shoulderOffset, 0.0f, 1e-4f);
+    CHECK_NEAR(rig.camera.position.x, 0.0f, 1e-3f);
+    CHECK_NEAR(rig.armLength, cfg.springArmLength, 0.05f);
+
+    // 自由相机（V 调试视角）：肩偏移作用在注视点上，臂长不受污染
+    rig.SetOrbit(false);
     rig.SetShoulderOffset(1.0f, cfg);
     for (int i = 0; i < 120; ++i) {
         InputState idle;
@@ -111,52 +124,51 @@ TEST_CASE(相机_右肩偏移作用在注视点) {
     }
     CHECK_NEAR(rig.shoulderOffset, 1.0f, 1e-4f);
     CHECK(rig.camera.position.x > 0.8f);
-    CHECK_NEAR(rig.armLength, cfg.springArmLength, 0.05f);  // 臂长不受肩偏移污染
+    CHECK_NEAR(rig.armLength, cfg.springArmLength, 0.05f);
 
     // 超出范围要被钳制
     rig.SetShoulderOffset(99.0f, cfg);
     CHECK_NEAR(rig.shoulderOffset, cfg.shoulderOffsetMax, 1e-4f);
     rig.SetArmLength(99.0f, cfg);
     CHECK_NEAR(rig.desiredArmLength, cfg.armMaxLength, 1e-4f);
-    std::printf("    肩偏移 1.0 米时相机 x = %.2f，臂长仍为 %.2f 米\n", rig.camera.position.x,
-                rig.armLength);
+    std::printf("    轨道相机肩偏移归零、x = 0.00；自由相机 x = %.2f，臂长仍为 %.2f 米\n",
+                rig.camera.position.x, rig.armLength);
 }
 
-TEST_CASE(相机_走路时跟在人物身后且距离不漂) {
+TEST_CASE(相机_走路时相对机位恒定不漂) {
     GameConfig cfg;
     ThirdPersonRig rig;
     CharacterState actor;
     rig.SnapTo(actor.position, 0.0f, cfg);
     InputState idle;
 
-    // 先静止 0.5 秒：拖尾收敛到 0，记下"静止机位相对角色的偏移"
     for (int i = 0; i < 30; ++i) rig.Update(actor, idle, 0.016f, cfg);
     const Vec3 restOffset = rig.camera.position - actor.position;
 
-    // 以步行速度走 1 秒：相机必须跟着走，且稳态拖尾 = 角色速度 / springLag
+    // 走 1 秒：机位 = 枢轴 + 偏移，不允许有速度前瞻/拖尾
     for (int i = 0; i < 60; ++i) {
         actor.position.z += cfg.walkSpeed * 0.016f;
         rig.Update(actor, idle, 0.016f, cfg);
     }
     const Vec3 walkOffset = rig.camera.position - actor.position;
-    // 再走 10 帧：稳态下相对偏移应该一动不动（不漂、不抖）
-    for (int i = 0; i < 10; ++i) {
-        actor.position.z += cfg.walkSpeed * 0.016f;
-        rig.Update(actor, idle, 0.016f, cfg);
-    }
-    CHECK((rig.camera.position - actor.position - walkOffset).Length() < 1e-3f);
-    CHECK_NEAR(walkOffset.z, restOffset.z - cfg.walkSpeed / cfg.springLag, 0.03f);
-    CHECK_NEAR(walkOffset.x, restOffset.x, 0.01f);  // 肩偏移不跟着速度漂
+    CHECK((walkOffset - restOffset).Length() < 1e-4f);  // 严格等于静止偏移
+    CHECK_NEAR(walkOffset.y, cfg.orbitPivotHeight + cfg.springArmLength * std::sin(0.14f), 0.05f);
 
-    // 停下 0.6 秒：机位平滑回到静止偏移，没有冲过头
-    for (int i = 0; i < 40; ++i) rig.Update(actor, idle, 0.016f, cfg);
-    const Vec3 stopOffset = rig.camera.position - actor.position;
-    CHECK_NEAR(stopOffset.z, restOffset.z, 0.02f);
-    std::printf("    静止偏移 z = %.2f，走路稳态 z = %.2f（拖尾 %.2f 米），停下后 z = %.2f\n",
-                restOffset.z, walkOffset.z, restOffset.z - walkOffset.z, stopOffset.z);
+    // 枢轴必须仍在画面正中心
+    const Mat4 vp = rig.camera.ViewMatrix() * rig.camera.ProjMatrix(16.0f / 9.0f,
+                                                                   cfg.cameraNearPlane, cfg.cameraFarPlane);
+    const Vec3 pivot = rig.PivotPoint(actor.position, cfg);
+    const float x = pivot.x * vp.m[0] + pivot.y * vp.m[4] + pivot.z * vp.m[8] + vp.m[12];
+    const float y = pivot.x * vp.m[1] + pivot.y * vp.m[5] + pivot.z * vp.m[9] + vp.m[13];
+    const float w = pivot.x * vp.m[3] + pivot.y * vp.m[7] + pivot.z * vp.m[11] + vp.m[15];
+    CHECK(std::fabs(x / w) < 1e-5f);
+    CHECK(std::fabs(y / w) < 1e-5f);
+    std::printf("    静止偏移 (%.2f, %.2f, %.2f)，走路偏移相同（拖尾 %.4f 米），枢轴 NDC = (%.6f, %.6f)\n",
+                restOffset.x, restOffset.y, restOffset.z, (walkOffset - restOffset).Length(),
+                x / w, y / w);
 }
 
-TEST_CASE(相机_跟随的拖尾与帧率无关) {
+TEST_CASE(相机_机位与臂长跟帧率无关) {
     GameConfig cfg;
     // 同一段匀速直线运动，用不同帧率采样到 t = 1.0 秒时的机位
     auto cameraAtOneSecond = [&cfg](float dt) {
@@ -175,8 +187,8 @@ TEST_CASE(相机_跟随的拖尾与帧率无关) {
     const Vec3 at144 = cameraAtOneSecond(1.0f / 144.0f);
     const Vec3 at60 = cameraAtOneSecond(1.0f / 60.0f);
     const Vec3 at30 = cameraAtOneSecond(1.0f / 30.0f);
-    CHECK((at144 - at60).Length() < 0.002f);
-    CHECK((at144 - at30).Length() < 0.002f);
+    CHECK((at144 - at60).Length() < 1e-4f);
+    CHECK((at144 - at30).Length() < 1e-4f);
     std::printf("    144/60 fps 机位差 %.3f mm，144/30 fps 机位差 %.3f mm\n",
                 (at144 - at60).Length() * 1000.0f, (at144 - at30).Length() * 1000.0f);
 }
@@ -210,25 +222,27 @@ TEST_CASE(相机_鼠标快扫不穿过方块) {
                 rig.camera.position.y, rig.camera.position.z);
 }
 
-TEST_CASE(相机_遮挡解除后先保持再拉远) {
+TEST_CASE(相机_遮挡收短快_伸张慢) {
     GameConfig cfg;
     ThirdPersonRig rig;
     rig.SetOccluders({Aabb::FromCenterExtents(Vec3(0.0f, 1.4f, -1.5f), Vec3(0.6f, 0.6f, 0.6f))});
     CharacterState actor;
     rig.SnapTo(actor.position, 0.0f, cfg);
     InputState idle;
-    for (int i = 0; i < 60; ++i) rig.Update(actor, idle, 0.016f, cfg);
-    const float blockedArm = rig.armLength;
-    CHECK(blockedArm < 1.2f);
 
-    // 迟滞窗口（0.15 秒）内不许拉远：避免绕柱时逐帧"收短-拉远"来回抽动
+    // 收短：k = 30，0.2 秒内基本贴到允许臂长
+    for (int i = 0; i < 12; ++i) rig.Update(actor, idle, 0.016f, cfg);
+    const float blockedArm = rig.armLength;
+    CHECK(blockedArm < 1.0f);
+
+    // 伸张：k = 4，0.13 秒只伸一小段（远不到满臂长），1.4 秒后才接近 3.5 米
     rig.SetOccluders({});
     for (int i = 0; i < 8; ++i) rig.Update(actor, idle, 0.016f, cfg);
-    CHECK_NEAR(rig.armLength, blockedArm, 0.01f);
-
-    // 窗口过后正常拉远
+    const float afterShort = rig.armLength;
+    CHECK(afterShort > blockedArm);
+    CHECK(afterShort < cfg.springArmLength * 0.6f);   // 0.13 秒只伸约 40%
     for (int i = 0; i < 90; ++i) rig.Update(actor, idle, 0.016f, cfg);
-    CHECK(rig.armLength > blockedArm + 1.0f);
-    std::printf("    遮挡时 %.2f 米 → 0.13 秒后仍 %.2f 米 → 再过 1.4 秒 %.2f 米\n", blockedArm,
-                blockedArm, rig.armLength);
+    CHECK(rig.armLength > cfg.springArmLength - 0.15f);
+    std::printf("    收短到 %.2f 米 → 解除后 0.13 秒 %.2f 米 → 1.4 秒 %.2f 米（k=%.0f/%.0f）\n",
+                blockedArm, afterShort, rig.armLength, cfg.armSnapInFactor, cfg.springLag);
 }

@@ -21,7 +21,7 @@ bool IsPhotoState(EGameState state) {
 }
 
 const char* CameraModeLabel(ECameraMode mode) {
-    return mode == ECameraMode::Debug ? "调试视角" : "锁定跟随";
+    return mode == ECameraMode::Debug ? "自由视角" : "轨道相机";
 }
 
 const char* JudgeStepName(EJudgeStep step) {

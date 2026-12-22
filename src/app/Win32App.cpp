@@ -319,6 +319,12 @@ void Win32App::HandleActionKeys() {
     if (WasKeyPressed(settings_.Key(EAction::Shutter))) session_->Shutter();
     if (WasKeyPressed(settings_.Key(EAction::Retake))) session_->Retake();
     if (WasKeyPressed(settings_.Key(EAction::Pause))) session_->TogglePause();
+    // 居中调试（规格验收用）：F3 在 HUD 上输出枢轴点的 NDC 坐标
+    if (WasKeyPressed(VK_F3)) {
+        const bool on = session_->ToggleCenterDebug();
+        log::Info("居中调试：%s（枢轴 NDC = %.5f, %.5f）", on ? "开" : "关",
+                  session_->PivotNdc().x, session_->PivotNdc().y);
+    }
     if (WasKeyPressed(settings_.Key(EAction::ToggleCameraMode))) {
         if (session_->ToggleCameraMode()) {
             log::Info("探索视角切换为：%s", CameraModeLabel(session_->CameraMode()));
@@ -332,10 +338,8 @@ void Win32App::HandleActionKeys() {
 }
 
 void Win32App::UpdateMouseCapture() {
-    // 锁定跟随模式下不需要鼠标环绕：不抓鼠标，避免出现"光标消失但视角不动"
-    const bool debugView = session_ && session_->CameraMode() == ECameraMode::Debug;
-    const bool wantCapture =
-        (GetForegroundWindow() == hwnd_) && IsKeyDown(VK_RBUTTON) && debugView;
+    // 轨道相机 / 拍照 / 自由视角都用右键环绕，按住时抓鼠标
+    const bool wantCapture = (GetForegroundWindow() == hwnd_) && IsKeyDown(VK_RBUTTON);
     if (wantCapture && !capturingMouse_) {
         const POINT center = ClientCenter();
         SetCursorPos(center.x, center.y);

@@ -97,8 +97,12 @@ struct HudBars {
 // 逻辑层交给渲染/HUD 的只读快照
 struct SessionSnapshot {
     EGameState state = EGameState::Explore;
-    ECameraMode cameraMode = ECameraMode::Follow;  // 探索相机模式（默认锁定跟随）
+    ECameraMode cameraMode = ECameraMode::Follow;  // 探索相机模式（默认轨道相机）
     CameraState camera;
+    bool showCenterDebug = false;   // F3：居中调试覆盖层
+    Vec2 pivotNdc{0.0f, 0.0f};      // 枢轴点的 NDC 坐标（应接近 0,0）
+    float nearZ = 0.1f;             // 渲染用近裁面
+    float farZ = 500.0f;            // 渲染用远裁面
     Vec3 actorPosition{0.0f, 0.0f, 0.0f};
     float actorYaw = 0.0f;
     bool inZone = false;

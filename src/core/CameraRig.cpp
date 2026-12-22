@@ -41,23 +41,16 @@ void ThirdPersonRig::SetOccluders(std::vector<Aabb> occluders) {
     occluders_ = std::move(occluders);
 }
 
-Vec3 ThirdPersonRig::FocusPoint(const Vec3& actorPosition, const GameConfig& cfg) const {
-    // 右肩偏移作用在注视点上（而不是斜拉相机），这样 |臂长| 就严格等于 armLength，
-    // 缩放边界 2..6 米才是可测的确定值。
-    const Vec3 right(std::cos(yaw), 0.0f, -std::sin(yaw));
-    return actorPosition + Vec3(0.0f, cfg.springFocusHeight, 0.0f) + right * shoulderOffset;
+Vec3 ThirdPersonRig::PivotPoint(const Vec3& actorPosition, const GameConfig& cfg) const {
+    // 真实枢轴：当帧人物位置 + 枢轴高度。不含肩偏移，也不做任何平滑。
+    return actorPosition + Vec3(0.0f, cfg.orbitPivotHeight, 0.0f);
 }
 
-Vec3 ThirdPersonRig::ArmOffset(float length) const {
-    const Vec3 forward = ForwardFromYawPitch(yaw, pitch);
-    return Vec3(0.0f, 0.0f, 0.0f) - forward * length;
-}
-
-float ThirdPersonRig::AllowedArmLength(const Vec3& focus, const Vec3& direction, float wanted,
+float ThirdPersonRig::AllowedArmLength(const Vec3& pivot, const Vec3& direction, float wanted,
                                        const GameConfig& cfg) const {
     float allowed = wanted;
     for (const Aabb& box : occluders_) {
-        const float hit = SegmentHit(focus, direction, wanted, box, cfg.armCollisionPadding);
+        const float hit = SegmentHit(pivot, direction, wanted, box, cfg.armCollisionPadding);
         if (hit < allowed) allowed = hit;
     }
     // 留一点最小距离，避免相机钻进角色身体
@@ -77,98 +70,67 @@ void ThirdPersonRig::SnapTo(const Vec3& actorPosition, float actorYaw, const Gam
     yaw = actorYaw;
     pitch = Deg2Rad(-8.0f);
     if (desiredArmLength <= 0.0f) desiredArmLength = cfg.springArmLength;
-    if (shoulderOffset == 0.0f) shoulderOffset = cfg.shoulderOffsetDefault;
 
-    const Vec3 focus = FocusPoint(actorPosition, cfg);
-    const Vec3 offset = ArmOffset(desiredArmLength);
-    const float wanted = offset.Length();
-    const Vec3 direction = wanted > 1e-4f ? offset / wanted : Vec3(0.0f, 0.0f, -1.0f);
-    armLength = AllowedArmLength(focus, direction, wanted, cfg);
-    armBlocked = armLength < wanted - 1e-3f;
+    const Vec3 pivot = PivotPoint(actorPosition, cfg);
+    const Vec3 direction = -ForwardFromYawPitch(yaw, pitch);  // 单位向量：枢轴 → 相机
+    armLength = AllowedArmLength(pivot, direction, desiredArmLength, cfg);
+    armBlocked = armLength < desiredArmLength - 1e-3f;
 
-    camera.position = focus + direction * armLength + Vec3(0.0f, cfg.springArmHeight, 0.0f);
+    camera.position = pivot + direction * armLength;
+    camera.lookAt = pivot;
+    camera.lookAtValid = true;
+    camera.rollDeg = 0.0f;
     camera.yaw = yaw;
     camera.pitch = pitch;
     camera.fovY = cfg.exploreFov;
 
-    // 传送/初始化：下一帧跟随直接吸附，不要从上一次机位慢慢飘过来
-    followValid_ = false;
     releaseTimer_ = 0.0f;
-    heightOffset = 0.0f;  // 回到默认机位（调试视角的升降不跨场景保留）
-}
-
-void ThirdPersonRig::Follow(const Vec3& ideal, const Vec3& actorPosition, float k, float dt) {
-    if (dt <= 1e-6f) return;  // 零帧长：保持不动，避免吸附造成一次跳变
-    if (!followValid_) {
-        camera.position = ideal;
-        prevIdeal_ = ideal;
-        prevActorPosition_ = actorPosition;
-        followValid_ = true;
-        return;
-    }
-
-    // 一阶跟随的解析解：目标在 dt 内按"上一帧测到的速度"匀速移动时
-    //   c(t) = T(t) - v/k + (c0 - T0 + v/k) * e^(-k*t)
-    // 稳态拖尾恰好是 v/k，与 dt 无关。直接用 Lerp(c, T, 1-e^(-k*dt)) 的话，
-    // 拖尾会变成 v*dt*(1-a)/a，帧率越低拖得越短（30 fps 比 144 fps 少 4 cm），
-    // 走路时相机和角色的距离会随帧率变化。
-    // 速度只取角色位移：鼠标环绕、滚轮缩放带来的机位跳变仍走普通平滑
-    const Vec3 targetVelocity = (actorPosition - prevActorPosition_) * (1.0f / dt);
-    const Vec3 trail = targetVelocity * (1.0f / k);
-    const float decay = std::exp(-k * dt);
-    camera.position = ideal - trail + (camera.position - prevIdeal_ + trail) * decay;
-
-    prevIdeal_ = ideal;
-    prevActorPosition_ = actorPosition;
-}
-
-bool ThirdPersonRig::ClampToOccluders(const Vec3& focus, const GameConfig& cfg) {
-    // 平滑出来的机位不一定在"注视点→理想机位"这条射线上（鼠标快扫时更明显），
-    // 所以这里按 注视点→实际机位 再收短一次，保证贴墙/绕柱都不穿模。
-    const Vec3 offset = camera.position - focus;
-    const float length = offset.Length();
-    if (length < 1e-4f) return false;
-
-    const Vec3 direction = offset / length;
-    const float allowed = AllowedArmLength(focus, direction, length, cfg);
-    if (allowed >= length - 1e-3f) return false;
-
-    camera.position = focus + direction * allowed;
-    return true;
+    heightOffset = 0.0f;  // 自由相机的升降不跨场景保留
 }
 
 void ThirdPersonRig::Update(const CharacterState& actor, const InputState& input, float dt,
                             const GameConfig& cfg) {
+    // ---- 1. 先更新 yaw / pitch ----
     yaw = WrapAngle(yaw + input.lookYaw);
     pitch = Clamp(pitch + input.lookPitch, Deg2Rad(cfg.springPitchMin),
                   Deg2Rad(cfg.springPitchMax));
 
-    // 滚轮缩放（探索模式）：正值 = 向前滚 = 拉近（臂变短），与 FOV 缩小的手感一致
+    // 滚轮缩放：正值 = 向前滚 = 拉近（臂变短），与 FOV 缩小的手感一致
     if (std::fabs(input.armZoom) > 1e-6f) {
         desiredArmLength = Clamp(desiredArmLength - input.armZoom * cfg.armZoomStep,
                                  cfg.armMinLength, cfg.armMaxLength);
     }
-    if (std::fabs(input.shoulderDelta) > 1e-6f) {
-        shoulderOffset = Clamp(shoulderOffset + input.shoulderDelta, cfg.shoulderOffsetMin,
-                               cfg.shoulderOffsetMax);
-    }
-    // 调试视角的 Q/E 升降（锁定跟随模式下 GameSession 会把 moveUp 清零）
-    if (std::fabs(input.moveUp) > 1e-6f) {
-        heightOffset = Clamp(heightOffset + input.moveUp * cfg.debugHeightSpeed * dt,
-                             cfg.debugHeightMin, cfg.debugHeightMax);
+
+    if (orbit_) {
+        // 轨道相机：禁止肩部横移与升降，机位只由 yaw/pitch + 臂长决定
+        shoulderOffset = 0.0f;
+        heightOffset = 0.0f;
+    } else {
+        if (std::fabs(input.shoulderDelta) > 1e-6f) {
+            shoulderOffset = Clamp(shoulderOffset + input.shoulderDelta, cfg.shoulderOffsetMin,
+                                   cfg.shoulderOffsetMax);
+        }
+        if (std::fabs(input.moveUp) > 1e-6f) {
+            heightOffset = Clamp(heightOffset + input.moveUp * cfg.debugHeightSpeed * dt,
+                                 cfg.debugHeightMin, cfg.debugHeightMax);
+        }
     }
 
-    const Vec3 focus = FocusPoint(actor.position, cfg);
-    const Vec3 offset = ArmOffset(desiredArmLength);
-    const float wanted = offset.Length();
-    const Vec3 direction = wanted > 1e-4f ? offset / wanted : Vec3(0.0f, 0.0f, -1.0f);
+    // ---- 2. 取当帧真实枢轴（不平滑）并做弹簧臂射线 ----
+    const Vec3 pivot = PivotPoint(actor.position, cfg);
+    // 自由相机的肩偏移作用在注视点上，臂长仍严格等于 armLength
+    const Vec3 right(std::cos(yaw), 0.0f, -std::sin(yaw));
+    const Vec3 lookAnchor = orbit_ ? pivot : pivot + right * shoulderOffset;
 
-    const float allowed = AllowedArmLength(focus, direction, wanted, cfg);
+    // 弹簧臂方向：枢轴 → 相机，只由 yaw/pitch 决定（单位向量）
+    const Vec3 direction = -ForwardFromYawPitch(yaw, pitch);
+    const float wanted = desiredArmLength;
+
+    const float allowed = AllowedArmLength(lookAnchor, direction, wanted, cfg);
     const bool blocked = allowed < wanted - 1e-3f;
     armBlocked = blocked;
 
-    // 遮挡迟滞：解除遮挡后先保持当前臂长一小段（armReleaseDelay），
-    // 否则绕着方柱走时会在"收短-拉远"之间逐帧来回切换，看上去像相机在抽动。
+    // 遮挡迟滞（默认 armReleaseDelay = 0，等于不启用）
     float armTarget = allowed;
     if (blocked) {
         releaseTimer_ = cfg.armReleaseDelay;
@@ -177,17 +139,18 @@ void ThirdPersonRig::Update(const CharacterState& actor, const InputState& input
         armTarget = armLength;  // 迟滞窗口内按住不动
     }
 
-    // 被墙挡住时"快速收短"，脱离遮挡后"缓慢拉远"，这是第三人称相机的常规做法
-    const float armFactor = blocked ? cfg.armSnapInFactor : cfg.springLag;
-    armLength = Lerp(armLength, armTarget, ExpSmoothFactor(armFactor, dt));
+    // ---- 3. 平滑只作用于臂长：收短快（k=30）、伸张慢（k=4），与帧率无关 ----
+    const float armK = blocked ? cfg.armSnapInFactor : cfg.springLag;
+    armLength = Lerp(armLength, armTarget, ExpSmoothFactor(armK, dt));
     armLength = Clamp(armLength, 0.35f, cfg.armMaxLength);
 
-    const Vec3 ideal = focus + direction * armLength +
-                       Vec3(0.0f, cfg.springArmHeight + heightOffset, 0.0f);
-    Follow(ideal, actor.position, armFactor, dt);
-    // 兜底：平滑出的机位再按真实射线收短一次，贴墙/快扫都不会穿模
-    if (ClampToOccluders(focus, cfg)) armBlocked = true;
+    // ---- 4. 机位 = 枢轴 + 偏移（无位置滞后、无速度前瞻）----
+    camera.position = lookAnchor + direction * armLength;
+    if (!orbit_) camera.position += Vec3(0.0f, heightOffset, 0.0f);
 
+    // ---- 5. 轨道相机 LookAt 真实枢轴，枢轴必在画面中心 ----
+    camera.lookAtValid = orbit_;
+    camera.lookAt = pivot;
     camera.yaw = yaw;
     camera.pitch = pitch;
     camera.fovY = cfg.exploreFov;

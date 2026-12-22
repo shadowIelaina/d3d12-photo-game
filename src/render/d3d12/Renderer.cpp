@@ -242,7 +242,7 @@ void Renderer::BuildFrameConstants(GfxDevice& gfx, const SessionSnapshot& snapsh
                                    const SceneDefinition& scene, const Vec3& cameraForward) {
     const CameraState& camera = snapshot.camera;
     const Mat4 view = camera.ViewMatrix();
-    const Mat4 proj = camera.ProjMatrix(gfx.Aspect(), 0.05f, 200.0f);
+    const Mat4 proj = camera.ProjMatrix(gfx.Aspect(), snapshot.nearZ, snapshot.farZ);
     const Mat4 viewProj = view * proj;
 
     FrameConstants frame{};
@@ -295,8 +295,8 @@ void Renderer::BuildFrameConstants(GfxDevice& gfx, const SessionSnapshot& snapsh
 
     frame.screenParams[0] = 1.0f / static_cast<float>(gfx.Width());
     frame.screenParams[1] = 1.0f / static_cast<float>(gfx.Height());
-    frame.screenParams[2] = 0.05f;
-    frame.screenParams[3] = 200.0f;
+    frame.screenParams[2] = snapshot.nearZ;
+    frame.screenParams[3] = snapshot.farZ;
 
     frame.shadowParams[0] = 1.0f / static_cast<float>(kShadowMapSize);
     frame.shadowParams[1] = 0.02f;

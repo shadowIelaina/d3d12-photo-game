@@ -25,35 +25,40 @@ struct GameConfig {
     float subjectCenterHeight = 0.95f;  // 被摄主体包围盒中心高度
     Vec3 subjectHalfExtents{0.55f, 0.90f, 0.55f};  // 被摄主体包围盒半尺寸
 
-    // ---------------- 第三人称弹簧臂 ----------------
-    float springArmLength = 3.6f;       // 弹簧臂默认长度（= 缩放初值）
-    float springArmHeight = 0.0f;       // 弹簧臂额外抬高
-    float springFocusHeight = 1.35f;    // 注视点高度（角色胸口上方）
-    float springLag = 10.0f;            // 弹簧臂跟随平滑系数（拖尾 = 角色速度/该值）
-    float springPitchMin = -60.0f;      // 探索相机俯仰下限（度）
-    float springPitchMax = 70.0f;       // 探索相机俯仰上限（度）
-    float exploreFov = 60.0f;           // 探索视场角
-    // v0.2.0 相机手感
-    float armMinLength = 2.0f;          // 滚轮拉近极限 m
-    float armMaxLength = 6.0f;          // 滚轮推远极限 m
+    // ---------------- 第三人称轨道相机（v0.3.6 规格） ----------------
+    // 轨道相机：枢轴点每帧取人物真实位置、LookAt 不做平滑，平滑只作用于臂长。
+    float orbitPivotHeight = 1.1f;      // 枢轴高度（人物脚底以上）m
+    float springArmLength = 3.5f;       // 轨道臂长默认值（= 缩放初值）
+    float armMinLength = 0.8f;          // 滚轮拉近极限 m
+    float armMaxLength = 5.0f;          // 滚轮推远极限 m
     float armZoomStep = 0.5f;           // 滚轮每格臂长变化 m
-    float armCollisionPadding = 0.25f;  // 遮挡收短时保留的安全间隙 m
-    float armSnapInFactor = 30.0f;      // 被遮挡时收短的平滑系数（比拉远快）
-    float armReleaseDelay = 0.15f;      // 遮挡解除后暂不拉远的迟滞时间（秒）
-    float shoulderOffsetDefault = 0.45f;  // 右肩偏移初值 m
+    float armCollisionPadding = 0.2f;   // 遮挡收短时保留的安全间隙 m
+    float armSnapInFactor = 30.0f;      // 被遮挡时收短的平滑系数 k
+    float springLag = 4.0f;             // 脱离遮挡后伸张的平滑系数 k
+    float armReleaseDelay = 0.0f;       // 迟滞窗口（规格未要求，默认关闭）
+    float springPitchMin = -80.0f;      // 相机俯仰下限（度，避免 LookAt 上向量奇异）
+    float springPitchMax = 70.0f;       // 相机俯仰上限（度）
+    float exploreFov = 60.0f;           // 探索垂直 FOV
+    float cameraNearPlane = 0.1f;       // 近裁面
+    float cameraFarPlane = 500.0f;      // 远裁面
+    // 小幅旋转震屏：绕视线（枢轴所在的轴）滚转，枢轴始终留在画面中心
+    float shakeRollDeg = 0.25f;         // 满速移动时的最大滚转角度
+    float shakeFrequency = 9.0f;        // 抖动频率 Hz
+    // 自由相机（V 调试视角）用的额外自由度
+    float springFocusHeight = 1.1f;     // 调试视角注视点高度
+    float shoulderOffsetDefault = 0.45f;  // 右肩偏移初值 m（仅调试视角）
     float shoulderOffsetMin = -1.0f;    // 右肩偏移下限（负值 = 左肩）
     float shoulderOffsetMax = 1.2f;     // 右肩偏移上限
     float lookSensitivityDefault = 0.0022f;  // 鼠标灵敏度（弧度/像素）
     bool invertLookYDefault = false;    // Y 轴反转
-    // v0.3.5 调试视角：Q/E 升降（默认的锁定跟随模式恒为 0，画面只由人物决定）
-    float debugHeightSpeed = 1.6f;      // 升降速度 m/s
+    float debugHeightSpeed = 1.6f;      // 调试视角 Q/E 升降速度 m/s
     float debugHeightMin = -1.0f;       // 相对默认机位的升降下限 m
     float debugHeightMax = 2.5f;        // 升降上限 m
 
     // ---------------- 拍照模式 ----------------
     float photoFovMin = 20.0f;          // 拍照 FOV 下限（v0.2.0：25 → 20）
     float photoFovMax = 100.0f;         // 拍照 FOV 上限
-    float photoFovDefault = 55.0f;      // 进入拍照的默认 FOV
+    float photoFovDefault = 45.0f;      // 进入拍照的默认 FOV（瞄准收到 45°）
     float adjustSpeed = 0.8f;           // 拍照模式 WASD 微调速度 m/s
     float adjustRadius = 6.0f;          // 以进入点为球心的活动半径
     float aimPitchMin = -80.0f;         // 拍照相机俯仰下限
@@ -79,8 +84,8 @@ struct GameConfig {
     float judgePitchGoodMax = 2.0f;
     // 第 4 步 近平面：相机到主体"表面"的最小距离，防止贴脸/穿模
     float judgeNearMargin = 1.2f;
-    float judgeNearPlane = 0.05f;       // 与投影矩阵的 near 保持一致
-    float judgeFarPlane = 200.0f;
+    float judgeNearPlane = 0.1f;        // 与渲染投影矩阵的 near 保持一致（cameraNearPlane）
+    float judgeFarPlane = 500.0f;       // 与渲染投影矩阵的 far 保持一致（cameraFarPlane）
     // 第 5 步 屏幕投影与屏占比
     float judgeCoverageMin = 0.10f;     // 屏占比下限（占屏高比例）
     float judgeCoverageMax = 0.68f;

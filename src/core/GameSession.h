@@ -34,11 +34,17 @@ public:
     bool TogglePause();       // Explore/Aim/Result <-> Pause
     bool AdjustFov(float deltaDegrees);  // 仅拍照模式，钳制到 photoFovMin..photoFovMax（20..100）
 
-    // ---- 探索相机模式（v0.3.5）----
-    // 默认 Follow：机位由人物决定、每帧对准人物包围盒中心，忽略手动视角输入；
-    // Debug：保留鼠标环绕 / 滚轮变焦 / Q E 升降 / 肩偏移。仅探索态可切换。
+    // ---- 探索相机模式（v0.3.6）----
+    // 默认 Follow = 轨道相机：鼠标环绕 / 滚轮 0.8..5 m，枢轴点始终在画面正中心；
+    // Debug = 自由相机：额外允许 Q/E 升降、肩偏移，按 yaw/pitch 朝向、不强制居中。
     bool ToggleCameraMode();
     ECameraMode CameraMode() const { return cameraMode_; }
+
+    // 居中调试开关（F3）：在 HUD 上输出枢轴的 NDC 坐标
+    bool ToggleCenterDebug();
+    bool CenterDebugOn() const { return centerDebug_; }
+    // 枢轴点经 View×Proj + 透视除法后的 NDC 坐标（x/y 应接近 0）
+    Vec2 PivotNdc() const;
 
     // ---- 外部环境 / 设置 ----
     void SetAspectRatio(float aspect);
@@ -70,11 +76,13 @@ public:
 private:
     void UpdateExplore(float dt, const InputState& input);
     void UpdateAim(float dt, const InputState& input);
-    // 把弹簧臂机位同步到 camera_；锁定跟随模式下再把朝向对准人物
+    // 把弹簧臂机位同步到 camera_
     void SyncCameraFromRig();
     void AimAtSubject();
     void ClampAimCamera();
     Vec3 SubjectCenter() const;
+    Vec3 PivotPoint() const;
+    float ShakeRollDeg() const;
 
     struct ShotSnapshot {
         CameraState camera;
@@ -90,8 +98,9 @@ private:
     CharacterState actor_;
     CameraState camera_;
     Vec3 aimAnchor_{0.0f, 0.0f, 0.0f};
-    ECameraMode cameraMode_ = ECameraMode::Follow;  // 默认锁定跟随人物
-    float photoFov_ = 55.0f;
+    ECameraMode cameraMode_ = ECameraMode::Follow;  // 默认轨道相机
+    bool centerDebug_ = false;                      // F3 居中调试覆盖层
+    float photoFov_ = 45.0f;
     float time_ = 0.0f;
     float aspect_ = 16.0f / 9.0f;
     std::vector<Aabb> occluders_;

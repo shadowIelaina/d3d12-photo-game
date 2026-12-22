@@ -19,9 +19,7 @@ GameSession::GameSession(const SceneDefinition& scene, const GameConfig& cfg)
     actor_.yaw = Deg2Rad(scene_.playerYawDeg);
     rig_.SetOccluders(occluders_);
     rig_.SetArmLength(cfg_.springArmLength, cfg_);
-    rig_.SetShoulderOffset(cfg_.shoulderOffsetDefault, cfg_);
     rig_.SnapTo(actor_.position, actor_.yaw, cfg_);
-    // 进场景的第一帧就要看到人物：默认锁定跟随，机位对准人物包围盒中心
     SyncCameraFromRig();
 }
 
@@ -45,18 +43,46 @@ void GameSession::AimAtSubject() {
 
 void GameSession::SyncCameraFromRig() {
     camera_ = rig_.camera;
-    // 锁定跟随模式：朝向不由鼠标决定，而是每帧"看向人物"（包围盒中心），
-    // 首帧、传送、从拍照返回都会走这里，保证进场景就能看到人物。
-    if (cameraMode_ == ECameraMode::Follow) AimAtSubject();
+}
+
+Vec3 GameSession::PivotPoint() const {
+    return rig_.PivotPoint(actor_.position, cfg_);
 }
 
 bool GameSession::ToggleCameraMode() {
     // 拍照态的机位是独立的定点取景相机，切模式没有意义
     if (fsm_.State() != EGameState::Explore) return false;
     cameraMode_ = (cameraMode_ == ECameraMode::Follow) ? ECameraMode::Debug : ECameraMode::Follow;
-    // 切回锁定跟随时立刻恢复"对准人物"，不让上一帧的自由朝向残留
+    rig_.SetOrbit(cameraMode_ == ECameraMode::Follow);
     SyncCameraFromRig();
     return true;
+}
+
+bool GameSession::ToggleCenterDebug() {
+    centerDebug_ = !centerDebug_;
+    return centerDebug_;
+}
+
+Vec2 GameSession::PivotNdc() const {
+    // 验收口径：枢轴 → View×Proj → 透视除法
+    const Mat4 viewProj = camera_.ViewMatrix() *
+                          camera_.ProjMatrix(aspect_, cfg_.cameraNearPlane, cfg_.cameraFarPlane);
+    const Vec3 p = PivotPoint();
+    const float x = p.x * viewProj.m[0] + p.y * viewProj.m[4] + p.z * viewProj.m[8] + viewProj.m[12];
+    const float y = p.x * viewProj.m[1] + p.y * viewProj.m[5] + p.z * viewProj.m[9] + viewProj.m[13];
+    const float w = p.x * viewProj.m[3] + p.y * viewProj.m[7] + p.z * viewProj.m[11] + viewProj.m[15];
+    if (std::fabs(w) < 1e-6f) return Vec2(0.0f, 0.0f);
+    return Vec2(x / w, y / w);
+}
+
+float GameSession::ShakeRollDeg() const {
+    // 小幅旋转震屏：随速度放大，绕视线滚转（枢轴在视线上，投影坐标不变）
+    if (cfg_.shakeRollDeg <= 0.0f) return 0.0f;
+    const float speed = actor_.velocity.XZ().Length();
+    const float amp = cfg_.shakeRollDeg * Clamp(speed / std::max(cfg_.walkSpeed, 1e-3f), 0.0f, 1.0f);
+    if (amp <= 1e-4f) return 0.0f;
+    const float phase = time_ * cfg_.shakeFrequency * 6.2831853f;
+    return amp * std::sin(phase);
 }
 
 void GameSession::ClampAimCamera() {
@@ -90,17 +116,8 @@ void GameSession::Update(float dt, const InputState& input) {
 }
 
 void GameSession::UpdateExplore(float dt, const InputState& input) {
-    // 默认锁定跟随：只吃移动输入，视角完全由人物决定；
-    // 调试视角才把手动视角输入（鼠标环绕 / 滚轮变焦 / Q E 升降 / 肩偏移）透给弹簧臂。
-    const bool debugView = (cameraMode_ == ECameraMode::Debug);
-    InputState move = input;
-    if (!debugView) {
-        move.lookYaw = 0.0f;
-        move.lookPitch = 0.0f;
-        move.armZoom = 0.0f;
-        move.shoulderDelta = 0.0f;
-        move.moveUp = 0.0f;
-    }
+    // 轨道相机与自由相机都接受鼠标环绕 / 滚轮缩放；肩偏移与 Q/E 升降由
+    // ThirdPersonRig 在轨道模式下自行忽略（规格要求禁止肩部横移）。
 
     // 移动方向相对相机（弹簧臂的 yaw），不是相对角色朝向
     const float moveYaw = rig_.yaw;
@@ -128,8 +145,10 @@ void GameSession::UpdateExplore(float dt, const InputState& input) {
         actor_.yaw = WrapAngle(actor_.yaw + delta * ExpSmoothFactor(cfg_.turnSmooth, dt));
     }
 
-    rig_.Update(actor_, move, dt, cfg_);
+    rig_.SetOrbit(cameraMode_ == ECameraMode::Follow);
+    rig_.Update(actor_, input, dt, cfg_);
     SyncCameraFromRig();
+    camera_.rollDeg = ShakeRollDeg();
 }
 
 void GameSession::UpdateAim(float dt, const InputState& input) {
@@ -159,6 +178,8 @@ bool GameSession::EnterAim() {
 
     // 进入点 = 当前弹簧臂机位，之后 6 米活动范围都以此为中心
     aimAnchor_ = camera_.position;
+    camera_.lookAtValid = false;  // 拍照相机是自由相机：按 yaw/pitch 朝向
+    camera_.rollDeg = 0.0f;
     camera_.fovY = photoFov_;
     // 角色转身面向镜头"摆拍"，玩家需要自己绕到 3/4 侧前方
     const Vec3 toCamera = camera_.position - actor_.position;
@@ -295,17 +316,22 @@ SessionSnapshot GameSession::BuildSnapshot() const {
     snap.bars = ComputeLiveBars(BuildJudgeInput(), cfg_);
     snap.hasResult = hasResult_ && snap.state == EGameState::Result;
     snap.result = result_;
+    // v0.3.6：居中调试（F3）数据 + 渲染使用的近远裁面
+    snap.showCenterDebug = centerDebug_;
+    snap.pivotNdc = (snap.state == EGameState::Explore) ? PivotNdc() : Vec2(0.0f, 0.0f);
+    snap.nearZ = cfg_.cameraNearPlane;
+    snap.farZ = cfg_.cameraFarPlane;
 
     switch (snap.state) {
         case EGameState::Explore:
             if (cameraMode_ == ECameraMode::Debug) {
                 snap.hint = snap.inZone
-                                ? "调试视角：右键环绕 · 滚轮缩放臂长 · Q/E 升降 · [ ] 肩偏移 · 已就位，按 F 拍照 · V 回到锁定跟随"
-                                : "调试视角：右键环绕 · 滚轮缩放臂长 · Q/E 升降 · [ ] 肩偏移 · V 回到锁定跟随";
+                                ? "自由视角（调试）：右键环绕 · 滚轮缩放 · Q/E 升降 · [ ] 肩偏移 · 已就位，按 F 拍照 · V 回轨道相机"
+                                : "自由视角（调试）：右键环绕 · 滚轮缩放 · Q/E 升降 · [ ] 肩偏移 · V 回轨道相机";
             } else {
                 snap.hint = snap.inZone
-                                ? "相机锁定跟随提灯者：按 F 进入拍照模式（V 切调试视角）"
-                                : "相机锁定跟随提灯者，走到地面光圈中央按 F（V 切调试视角 · Shift 冲刺 / Ctrl 慢走）";
+                                ? "轨道相机：右键环绕 · 滚轮 0.8-5 m · 枢轴始终居中 · 按 F 拍照（V 自由视角）"
+                                : "轨道相机：右键环绕 · 滚轮 0.8-5 m · 走到地面光圈中央按 F（V 自由视角）";
             }
             break;
         case EGameState::Aim:

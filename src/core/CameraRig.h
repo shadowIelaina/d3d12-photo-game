@@ -1,14 +1,14 @@
 #pragma once
 // =============================================================================
-// CameraRig.h —— 第三人称弹簧臂（v0.2.0，v0.3.4 补「跟随」）
-//   - 弹簧臂长度可缩放：滚轮 2..6 m（config 可调）
-//   - 右肩偏移：把相机沿"右"方向平移，方便取景时不被角色挡住
-//   - 遮挡检测：从注视点沿机位方向做线段 vs AABB，命中就把臂收短，
-//     收短用更快的平滑系数（armSnapInFactor），恢复用常规 springLag；
-//     解除遮挡后先按 armReleaseDelay 保持一小段，避免绕柱时逐帧抽动
-//   - 跟随人物：目标速度前馈的一阶解析解，拖尾 = v/springLag 与帧率无关；
-//     平滑出的机位再沿真实射线做一次遮挡钳制，鼠标快扫也不会扫进方块
-//   - 俯仰 -60°..70°（帧率无关的指数平滑，低帧率不抖，便于测试）
+// CameraRig.h —— 第三人称轨道相机（v0.3.6 按相机规格重写）
+//   - 居中：每帧取人物当帧真实枢轴（脚底 + orbitPivotHeight）作为 LookAt 目标，
+//     枢轴不做任何平滑 → 枢轴永远落在画面正中心（NDC 0,0）
+//   - 平滑只作用于臂长：被遮挡收短用 armSnapInFactor（k=30），脱离遮挡伸张用
+//     springLag（k=4）；机位 = 枢轴 + 偏移，不做位置滞后、不做速度前瞻
+//   - 遮挡：从枢轴沿机位方向做线段 vs AABB，命中就把臂收短并留 armCollisionPadding 间隙
+//   - 禁止：肩部横移、速度前瞻偏移、基于平滑枢轴的看向目标
+//   - 自由相机（V 调试视角）：允许肩偏移 / Q E 升降，按 yaw/pitch 朝向、不强制居中
+//   - 俯仰 springPitchMin..springPitchMax（默认 -80°..70°，避免 LookAt 上向量奇异）
 // =============================================================================
 #include <vector>
 
@@ -22,42 +22,38 @@ class ThirdPersonRig {
 public:
     void SetOccluders(std::vector<Aabb> occluders);
 
-    // 传送/初始化时直接吸附到理想机位
+    // 传送/初始化时直接吸附到理想机位（臂长不插值）
     void SnapTo(const Vec3& actorPosition, float actorYaw, const GameConfig& cfg);
-    // 每帧跟随：鼠标控制 yaw/pitch，滚轮缩放臂长，位置平滑跟随
+    // 每帧更新：yaw/pitch → 真实枢轴 → 弹簧臂射线 + 臂长平滑 → 机位 = 枢轴 + 偏移
     void Update(const CharacterState& actor, const InputState& input, float dt,
                 const GameConfig& cfg);
 
     // 设置（来自 ini / 设置面板）
     void SetArmLength(float length, const GameConfig& cfg);
     void SetShoulderOffset(float offset, const GameConfig& cfg);
+    // true = 轨道相机（默认探索）；false = 自由相机（V 调试视角）
+    void SetOrbit(bool orbit) { orbit_ = orbit; }
+    bool Orbit() const { return orbit_; }
+
+    // 人物当帧真实枢轴：脚底位置 + 枢轴高度，无任何平滑
+    Vec3 PivotPoint(const Vec3& actorPosition, const GameConfig& cfg) const;
 
     CameraState camera;
     float yaw = 0.0f;
     float pitch = -0.14f;        // 默认略微俯视
-    float armLength = 3.6f;      // 当前实际臂长（含遮挡收短）
-    float desiredArmLength = 3.6f;  // 玩家设定臂长（2..6）
-    float shoulderOffset = 0.45f;   // 右肩偏移
-    float heightOffset = 0.0f;      // 调试视角 Q/E 升降（锁定跟随模式下恒为 0）
+    float armLength = 3.5f;      // 当前实际臂长（含遮挡收短）
+    float desiredArmLength = 3.5f;  // 玩家设定臂长（armMinLength..armMaxLength）
+    float shoulderOffset = 0.0f;    // 右肩偏移（仅自由相机生效，轨道相机恒为 0）
+    float heightOffset = 0.0f;      // 自由相机 Q/E 升降（轨道相机恒为 0）
     bool armBlocked = false;     // 本帧是否因遮挡被收短
 
 private:
-    // 注视点：角色胸口上方，再沿"右"方向平移 shoulderOffset（右肩偏移）
-    Vec3 FocusPoint(const Vec3& actorPosition, const GameConfig& cfg) const;
-    // 相机相对注视点的偏移（只含臂长，肩偏移已经在注视点里）
-    Vec3 ArmOffset(float length) const;
     // 考虑遮挡后允许的最大臂长
-    float AllowedArmLength(const Vec3& focus, const Vec3& direction, float wanted,
+    float AllowedArmLength(const Vec3& pivot, const Vec3& direction, float wanted,
                            const GameConfig& cfg) const;
-    // 跟随人物：把机位平滑到 ideal（目标速度前馈，拖尾 = v/k 与帧率无关）
-    void Follow(const Vec3& ideal, const Vec3& actorPosition, float k, float dt);
-    // 把"实际机位"沿 注视点→相机 的真实射线收短到遮挡允许的长度；返回是否被收短
-    bool ClampToOccluders(const Vec3& focus, const GameConfig& cfg);
 
     std::vector<Aabb> occluders_;
-    Vec3 prevIdeal_{};           // 上一帧的理想机位（跟随平滑的基准）
-    Vec3 prevActorPosition_{};   // 上一帧角色位置（用位移估目标速度）
-    bool followValid_ = false;   // false = 下一帧直接吸附到 ideal（传送/初始化）
+    bool orbit_ = true;
     float releaseTimer_ = 0.0f;  // 遮挡解除后"暂不拉远"的剩余时间（秒）
 };
 

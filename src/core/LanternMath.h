@@ -183,21 +183,35 @@ struct Mat4 {
     }
 };
 
+// 观察矩阵基（左手系，看向 +Z）
+// 注意存储约定：着色器里是 row_major + mul(float4(pos,1), M)，即
+//   result_j = Dot(pos, M 的第 j 列)，
+// 所以这里必须把 r/u/f 三个基向量写成"列"，否则 yaw≠0 时整幅画面会镜像、
+// 深度反号（几何全被裁掉 = 黑屏），枢轴也投影不到中心。
+inline Mat4 ViewFromBasis(const Vec3& eye, const Vec3& r, const Vec3& u, const Vec3& f) {
+    Mat4 m;
+    m.m[0] = r.x;  m.m[1] = u.x;  m.m[2] = f.x;   m.m[3] = 0.0f;
+    m.m[4] = r.y;  m.m[5] = u.y;  m.m[6] = f.y;   m.m[7] = 0.0f;
+    m.m[8] = r.z;  m.m[9] = u.z;  m.m[10] = f.z;  m.m[11] = 0.0f;
+    m.m[12] = -Dot(eye, r);
+    m.m[13] = -Dot(eye, u);
+    m.m[14] = -Dot(eye, f);
+    m.m[15] = 1.0f;
+    return m;
+}
+
 // 观察矩阵（左手系，看向 +Z）
 inline Mat4 LookToLH(const Vec3& eye, const Vec3& forward, const Vec3& upHint) {
     const Vec3 f = Normalize(forward);
     Vec3 r = Normalize(Cross(upHint, f));
     if (r.LengthSq() < kEpsilon) r = Vec3(1.0f, 0.0f, 0.0f);
     const Vec3 u = Cross(f, r);
-    Mat4 m;
-    m.m[0] = r.x;  m.m[1] = r.y;  m.m[2] = r.z;   m.m[3] = 0.0f;
-    m.m[4] = u.x;  m.m[5] = u.y;  m.m[6] = u.z;   m.m[7] = 0.0f;
-    m.m[8] = f.x;  m.m[9] = f.y;  m.m[10] = f.z;  m.m[11] = 0.0f;
-    m.m[12] = -Dot(eye, r);
-    m.m[13] = -Dot(eye, u);
-    m.m[14] = -Dot(eye, f);
-    m.m[15] = 1.0f;
-    return m;
+    return ViewFromBasis(eye, r, u, f);
+}
+
+// 看向某点（轨道相机用：枢轴必然落在画面中心）
+inline Mat4 LookAtLH(const Vec3& eye, const Vec3& target, const Vec3& upHint) {
+    return LookToLH(eye, target - eye, upHint);
 }
 
 // 透视投影（左手系，NDC 深度 [0,1]，与 D3D 一致）
@@ -221,10 +235,33 @@ struct CameraState {
     float yaw = 0.0f;    // 弧度
     float pitch = 0.0f;  // 弧度，抬头为正
     float fovY = 60.0f;  // 垂直视场角（度）
+    // 轨道相机：直接看向枢轴点（LookAt），保证枢轴落在画面正中心；
+    // 自由相机（拍照 / 调试视角）不用 lookAt，仍按 yaw/pitch 朝向。
+    bool lookAtValid = false;
+    Vec3 lookAt{0.0f, 0.0f, 0.0f};
+    // 旋转震屏：绕"相机→视点"这根轴滚转，枢轴在轴上所以投影坐标不变
+    float rollDeg = 0.0f;
 
-    Vec3 Forward() const { return ForwardFromYawPitch(yaw, pitch); }
+    Vec3 Forward() const {
+        if (lookAtValid) {
+            const Vec3 d = lookAt - position;
+            if (d.LengthSq() > kEpsilon) return Normalize(d);
+        }
+        return ForwardFromYawPitch(yaw, pitch);
+    }
     Mat4 ViewMatrix() const {
-        return LookToLH(position, Forward(), Vec3(0.0f, 1.0f, 0.0f));
+        const Vec3 f = Forward();
+        Vec3 r = Normalize(Cross(Vec3(0.0f, 1.0f, 0.0f), f));
+        if (r.LengthSq() < kEpsilon) r = Vec3(1.0f, 0.0f, 0.0f);
+        Vec3 u = Cross(f, r);
+        if (std::fabs(rollDeg) > 1e-4f) {
+            const float a = Deg2Rad(rollDeg);
+            const float c = std::cos(a), s = std::sin(a);
+            const Vec3 u2 = u * c - r * s;  // Cross(f, u) == -r
+            r = r * c + u * s;
+            u = u2;
+        }
+        return ViewFromBasis(position, r, u, f);
     }
     Mat4 ProjMatrix(float aspect, float nearZ, float farZ) const {
         return PerspectiveLH(Deg2Rad(fovY), aspect, nearZ, farZ);
