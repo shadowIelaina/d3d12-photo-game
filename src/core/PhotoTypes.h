@@ -31,7 +31,11 @@ struct InputState {
     float moveUp = 0.0f;       // E/Q，-1..1（拍照模式升降）
     float lookYaw = 0.0f;      // 鼠标水平增量（弧度）
     float lookPitch = 0.0f;    // 鼠标垂直增量（弧度）
-    float zoomDelta = 0.0f;    // 滚轮 FOV 增量（度）
+    float zoomDelta = 0.0f;    // 拍照模式：滚轮 FOV 增量（度）
+    float armZoom = 0.0f;      // 探索模式：滚轮弹簧臂缩放格数（正 = 拉近）
+    float shoulderDelta = 0.0f;  // 右肩偏移调整量（米，[ / ] 或手柄）
+    bool sprint = false;       // Shift：冲刺
+    bool walk = false;         // Ctrl：慢走
 };
 
 // 八步判定的步骤顺序（前 7 步硬性早退，最后一步只加分）
@@ -94,6 +98,13 @@ struct SessionSnapshot {
     float time = 0.0f;
     float aimAnchorDistance = 0.0f;
     HudBars bars;
+    // v0.2.0 HUD 数值与相机状态
+    float distanceToSubject = 0.0f;  // 相机到主体中心距离（米）
+    float azimuthDeg = 0.0f;         // 主体朝向与"主体→相机"水平夹角（度）
+    float armLength = 3.6f;          // 当前弹簧臂实际长度（含遮挡收短）
+    bool armBlocked = false;         // 弹簧臂是否因遮挡被收短
+    float pitchDeg = 0.0f;           // 相机俯仰（度），水平仪用
+    bool flash = false;              // 快门白闪（Shot 帧）
     std::string hint;           // 当前可执行提示
     bool hasResult = false;
     JudgeResult result;

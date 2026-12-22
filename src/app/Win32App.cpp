@@ -5,6 +5,9 @@
 
 #include "Win32App.h"
 
+#include <fstream>
+#include <sstream>
+
 #include <string>
 
 #include "imgui.h"
@@ -129,6 +132,7 @@ bool Win32App::CreateAppWindow(HINSTANCE instance, int showCmd) {
 }
 
 bool Win32App::Initialize() {
+    LoadSettings();
     RECT client{};
     GetClientRect(hwnd_, &client);
     const UINT width = static_cast<UINT>(client.right - client.left);
@@ -154,6 +158,11 @@ bool Win32App::Initialize() {
     }
     session_ = std::make_unique<GameSession>(*scene);
     session_->SetAspectRatio(gfx_.Aspect());
+    session_->SetArmLength(settings_.armLength);
+    session_->SetShoulderOffset(settings_.shoulderOffset);
+    log::Info("视图设置：灵敏度 %.4f，Y 轴反转 %s，右肩偏移 %.2f 米，弹簧臂 %.2f 米",
+              settings_.lookSensitivity, settings_.invertLookY ? "开" : "关",
+              settings_.shoulderOffset, settings_.armLength);
 
     const std::wstring shaderPath = ExecutableDirectory() + L"\\shaders\\Scene.hlsl";
     log::Info("着色器文件：shaders\\Scene.hlsl（exe 同级目录）");
@@ -178,6 +187,25 @@ void Win32App::Tick(float dt) {
     UpdateSessionInput(dt);
     HandleActionKeys();
 
+    // 设置面板请求重绑定后，下一条 WM_KEYDOWN 就是新键
+    if (!noImgui_) {
+        const int rebindAction = ui_.PendingRebindAction();
+        if (rebindAction >= 0 && lastKeyDownVk_ > 0) {
+            const int vkCode = lastKeyDownVk_;
+            lastKeyDownVk_ = -1;
+            ui_.CancelRebind();
+            if (vkCode == vk::kEscape) {
+                log::Info("按键重绑定已取消");
+            } else {
+                const EAction action = static_cast<EAction>(rebindAction);
+                if (settings_.SetKey(action, vkCode)) {
+                    SaveSettings();
+                    log::Info("按键重绑定：%s → %s", ActionName(action), VirtualKeyName(vkCode));
+                }
+            }
+        }
+    }
+
     const SessionSnapshot snapshot = session_->BuildSnapshot();
 
     if (trace) log::Info("帧 %llu 阶段 3/6：GfxDevice::BeginFrame（WaitFence/Reset/清屏）", frame);
@@ -188,7 +216,7 @@ void Win32App::Tick(float dt) {
 
     if (!noImgui_) {
         if (trace) log::Info("帧 %llu 阶段 5/6：ImGui Render（HUD + 取景框）", frame);
-        ui_.Draw(*session_, snapshot, gfx_);
+        ui_.Draw(*session_, snapshot, gfx_, settings_);
     }
 
     if (trace) log::Info("帧 %llu 阶段 6/6：GfxDevice::EndFrame（提交/Present/Signal）", frame);
@@ -215,12 +243,19 @@ void Win32App::UpdateSessionInput(float dt) {
     const bool focused = GetForegroundWindow() == hwnd_;
 
     if (focused) {
-        if (IsKeyDown('W')) input.moveForward += 1.0f;
-        if (IsKeyDown('S')) input.moveForward -= 1.0f;
-        if (IsKeyDown('D')) input.moveRight += 1.0f;
-        if (IsKeyDown('A')) input.moveRight -= 1.0f;
-        if (IsKeyDown('E')) input.moveUp += 1.0f;
-        if (IsKeyDown('Q')) input.moveUp -= 1.0f;
+        // 全部走 settings_ 里的可重绑定键位
+        if (IsKeyDown(settings_.Key(EAction::Forward))) input.moveForward += 1.0f;
+        if (IsKeyDown(settings_.Key(EAction::Back))) input.moveForward -= 1.0f;
+        if (IsKeyDown(settings_.Key(EAction::Right))) input.moveRight += 1.0f;
+        if (IsKeyDown(settings_.Key(EAction::Left))) input.moveRight -= 1.0f;
+        if (IsKeyDown(settings_.Key(EAction::Rise))) input.moveUp += 1.0f;
+        if (IsKeyDown(settings_.Key(EAction::Lower))) input.moveUp -= 1.0f;
+        input.sprint = IsKeyDown(settings_.Key(EAction::Sprint));
+        input.walk = IsKeyDown(settings_.Key(EAction::Walk));
+
+        // 右肩偏移： [ 左移 / ] 右移（也可以直接在设置面板里拖）
+        if (IsKeyDown(VK_OEM_4)) input.shoulderDelta -= 1.2f * dt;
+        if (IsKeyDown(VK_OEM_6)) input.shoulderDelta += 1.2f * dt;
     }
 
     UpdateMouseCapture();
@@ -232,12 +267,18 @@ void Win32App::UpdateSessionInput(float dt) {
         const float dy = static_cast<float>(cursor.y - center.y);
         if (dx != 0.0f || dy != 0.0f) {
             SetCursorPos(center.x, center.y);
-            input.lookYaw = dx * kMouseSensitivity;
-            input.lookPitch = -dy * kMouseSensitivity;
+            const float sign = settings_.invertLookY ? 1.0f : -1.0f;
+            input.lookYaw = dx * settings_.lookSensitivity;
+            input.lookPitch = dy * settings_.lookSensitivity * sign;
         }
     }
 
-    input.zoomDelta = pendingZoom_;
+    // 滚轮：探索模式缩放弹簧臂（2..6 米），拍照模式调 FOV
+    if (session_->State() == EGameState::Explore) {
+        input.armZoom = pendingZoom_;
+    } else {
+        input.zoomDelta = -pendingZoom_ * session_->Config().fovStepPerNotch;
+    }
     pendingZoom_ = 0.0f;
 
     session_->Update(dt, input);
@@ -246,10 +287,10 @@ void Win32App::UpdateSessionInput(float dt) {
 void Win32App::HandleActionKeys() {
     if (GetForegroundWindow() != hwnd_) return;
 
-    if (WasKeyPressed('F')) session_->EnterAim();
-    if (WasKeyPressed(VK_SPACE)) session_->Shutter();
-    if (WasKeyPressed('R')) session_->Retake();
-    if (WasKeyPressed('P')) session_->TogglePause();
+    if (WasKeyPressed(settings_.Key(EAction::EnterAim))) session_->EnterAim();
+    if (WasKeyPressed(settings_.Key(EAction::Shutter))) session_->Shutter();
+    if (WasKeyPressed(settings_.Key(EAction::Retake))) session_->Retake();
+    if (WasKeyPressed(settings_.Key(EAction::Pause))) session_->TogglePause();
     if (WasKeyPressed(VK_ESCAPE)) {
         if (session_->State() == EGameState::Aim || session_->State() == EGameState::Result) {
             session_->ReturnToExplore();
@@ -292,6 +333,33 @@ bool Win32App::WasKeyPressed(int virtualKey) {
     return pressed;
 }
 
+void Win32App::LoadSettings() {
+    const std::wstring path = ExecutableDirectory() + L"\\lantern.ini";
+    std::ifstream file(path.c_str(), std::ios::binary);
+    if (!file) {
+        log::Info("未找到 lantern.ini，使用默认键位与视图参数（退出时会自动生成）");
+        return;
+    }
+    std::stringstream buffer;
+    buffer << file.rdbuf();
+    if (settings_.FromIni(buffer.str())) {
+        log::Info("已从 lantern.ini 读取设置");
+    } else {
+        log::Warn("lantern.ini 存在但没有可识别项，使用默认值");
+    }
+}
+
+void Win32App::SaveSettings() {
+    const std::wstring path = ExecutableDirectory() + L"\\lantern.ini";
+    std::ofstream file(path.c_str(), std::ios::binary | std::ios::trunc);
+    if (!file) {
+        log::Warn("无法写入 lantern.ini（目录只读？）");
+        return;
+    }
+    file << settings_.ToIni();
+    log::Info("设置已保存到 lantern.ini");
+}
+
 void Win32App::Shutdown() {
     if (!initialized_) {
         return;
@@ -308,6 +376,7 @@ void Win32App::Shutdown() {
     }
     uiReady_ = false;
     initialized_ = false;
+    SaveSettings();
     log::Info("资源清理完成");
 }
 
@@ -345,10 +414,25 @@ LRESULT Win32App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
             }
             return 0;
         }
+        case WM_KEYDOWN: {
+            // 只记录，不拦截（ImGui 已经在上面转发过了）
+            lastKeyDownVk_ = static_cast<int>(wParam);
+            return 0;
+        }
+        case WM_KILLFOCUS: {
+            log::Info("窗口失去焦点：清空按键状态，避免恢复时视角跳变");
+            if (capturingMouse_) {
+                ShowCursor(TRUE);
+                capturingMouse_ = false;
+            }
+            for (int i = 0; i < 256; ++i) keyDown_[i] = false;
+            lastKeyDownVk_ = -1;
+            return 0;
+        }
         case WM_MOUSEWHEEL: {
             const float notches =
                 static_cast<float>(GET_WHEEL_DELTA_WPARAM(wParam)) / static_cast<float>(WHEEL_DELTA);
-            pendingZoom_ -= notches * 2.0f;
+            pendingZoom_ += notches;
             return 0;
         }
         case WM_SETCURSOR: {

@@ -77,6 +77,14 @@ inline Vec3 Cross(const Vec3& a, const Vec3& b) {
                 a.z * b.x - a.x * b.z,
                 a.x * b.y - a.y * b.x);
 }
+// 以最多 maxDelta 的长度把 current 推向 target（加速度积分用）
+inline Vec3 MoveTowards(const Vec3& current, const Vec3& target, float maxDelta) {
+    const Vec3 delta = target - current;
+    const float len = delta.Length();
+    if (len <= maxDelta || len < 1e-6f) return target;
+    return current + delta * (maxDelta / len);
+}
+
 inline Vec3 Lerp(const Vec3& a, const Vec3& b, float t) {
     return a + (b - a) * t;
 }

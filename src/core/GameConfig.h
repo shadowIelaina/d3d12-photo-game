@@ -13,22 +13,40 @@ struct GameConfig {
     float actorRadius = 0.35f;          // 胶囊半径（XZ）
     float actorHeight = 1.75f;          // 胶囊总高
     float actorEyeHeight = 1.55f;       // 眼睛高度（仅用于 UI 提示）
-    float exploreSpeed = 3.0f;          // 探索移动速度 m/s
+    // v0.2.0 移动手感：加速度/减速度 + 三档速度
+    float walkSpeed = 3.2f;             // 默认步行速度 m/s
+    float sprintSpeed = 5.5f;           // 按住 Shift 冲刺 m/s
+    float slowWalkSpeed = 1.6f;         // 按住 Ctrl 慢走 m/s
+    float accel = 12.0f;                // 加速度 m/s²
+    float decel = 16.0f;                // 减速度 m/s²
     float turnSmooth = 12.0f;           // 角色转身平滑系数
+    float maxSlopeDeg = 45.0f;          // 可攀爬最大坡度（度）
+    float stepHeight = 0.30f;           // 可直接迈上的台阶高度 m
     float subjectCenterHeight = 0.95f;  // 被摄主体包围盒中心高度
     Vec3 subjectHalfExtents{0.55f, 0.90f, 0.55f};  // 被摄主体包围盒半尺寸
 
     // ---------------- 第三人称弹簧臂 ----------------
-    float springArmLength = 3.6f;       // 弹簧臂长度
+    float springArmLength = 3.6f;       // 弹簧臂默认长度（= 缩放初值）
     float springArmHeight = 0.0f;       // 弹簧臂额外抬高
     float springFocusHeight = 1.35f;    // 注视点高度（角色胸口上方）
     float springLag = 10.0f;            // 弹簧臂跟随平滑系数
-    float springPitchMin = -45.0f;      // 探索相机俯仰下限（度）
-    float springPitchMax = 25.0f;       // 探索相机俯仰上限（度）
+    float springPitchMin = -60.0f;      // 探索相机俯仰下限（度）
+    float springPitchMax = 70.0f;       // 探索相机俯仰上限（度）
     float exploreFov = 60.0f;           // 探索视场角
+    // v0.2.0 相机手感
+    float armMinLength = 2.0f;          // 滚轮拉近极限 m
+    float armMaxLength = 6.0f;          // 滚轮推远极限 m
+    float armZoomStep = 0.5f;           // 滚轮每格臂长变化 m
+    float armCollisionPadding = 0.25f;  // 遮挡收短时保留的安全间隙 m
+    float armSnapInFactor = 30.0f;      // 被遮挡时收短的平滑系数（比拉远快）
+    float shoulderOffsetDefault = 0.45f;  // 右肩偏移初值 m
+    float shoulderOffsetMin = -1.0f;    // 右肩偏移下限（负值 = 左肩）
+    float shoulderOffsetMax = 1.2f;     // 右肩偏移上限
+    float lookSensitivityDefault = 0.0022f;  // 鼠标灵敏度（弧度/像素）
+    bool invertLookYDefault = false;    // Y 轴反转
 
     // ---------------- 拍照模式 ----------------
-    float photoFovMin = 25.0f;          // 拍照 FOV 下限
+    float photoFovMin = 20.0f;          // 拍照 FOV 下限（v0.2.0：25 → 20）
     float photoFovMax = 100.0f;         // 拍照 FOV 上限
     float photoFovDefault = 55.0f;      // 进入拍照的默认 FOV
     float adjustSpeed = 0.8f;           // 拍照模式 WASD 微调速度 m/s

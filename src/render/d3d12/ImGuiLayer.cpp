@@ -5,6 +5,9 @@
 
 #include "ImGuiLayer.h"
 
+#include <cmath>
+#include <cstdio>
+
 #include <cstdio>
 
 #include "imgui.h"
@@ -147,8 +150,14 @@ void ImGuiLayer::NewFrame() {
     ImGui::NewFrame();
 }
 
-void ImGuiLayer::Draw(GameSession& session, const SessionSnapshot& snapshot, GfxDevice& gfx) {
+void ImGuiLayer::Draw(GameSession& session, const SessionSnapshot& snapshot, GfxDevice& gfx,
+                      AppSettings& settings) {
+    if (ImGui::IsKeyPressed(ImGuiKey_F1, false)) {
+        showSettings_ = !showSettings_;
+        pendingRebind_ = -1;
+    }
     DrawHud(session, snapshot);
+    if (showSettings_) DrawSettingsWindow(session, settings);
     DrawOverlay(snapshot);
 
     ImGui::Render();
@@ -180,6 +189,24 @@ void ImGuiLayer::DrawHud(GameSession& session, const SessionSnapshot& snapshot) 
     ImGui::TextColored(StateColor(snapshot.state), u8"%s", StateLabel(snapshot.state));
     ImGui::SameLine();
     ImGui::TextDisabled(u8"｜FOV %.1f°", snapshot.fov);
+
+    // ---- 目标卡 ----
+    ImGui::Separator();
+    ImGui::TextColored(ImVec4(0.96f, 0.82f, 0.42f, 1.0f),
+                       u8"目标：给「提灯者」拍一张 3 星构图照");
+    if (snapshot.canEnterPhoto) {
+        ImGui::TextColored(ImVec4(0.48f, 0.90f, 0.60f, 1.0f), u8"定点机位：已就位");
+    } else {
+        ImGui::TextColored(ImVec4(0.72f, 0.74f, 0.80f, 1.0f), u8"定点机位：未就位");
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled(u8"｜距离 %.2f m　方位 %.0f°", snapshot.distanceToSubject,
+                        snapshot.azimuthDeg);
+    if (snapshot.state == EGameState::Explore) {
+        ImGui::TextDisabled(u8"弹簧臂 %.2f m %s　俯仰 %.0f°　（滚轮缩放 2-6 米，[ ] 调肩偏移）",
+                            snapshot.armLength,
+                            snapshot.armBlocked ? u8"· 被遮挡已收短" : u8"", snapshot.pitchDeg);
+    }
 
     // ---- 四条实时进度条 ----
     ImGui::Separator();
@@ -306,10 +333,65 @@ void ImGuiLayer::DrawHud(GameSession& session, const SessionSnapshot& snapshot) 
     }
 
     ImGui::Separator();
-    ImGui::TextDisabled(u8"WASD 移动/微调　Q/E 升降　按住右键转视角");
+    ImGui::TextDisabled(u8"WASD 移动/微调　Shift 冲刺　Ctrl 慢走　Q/E 升降　按住右键转视角");
+    ImGui::TextDisabled(u8"滚轮：探索缩放弹簧臂 / 拍照调 FOV　[ ] 调右肩偏移　F1 设置");
     ImGui::TextDisabled(u8"F 进拍照　空格 快门　R 重拍　Esc 返回　P 暂停");
     ImGui::TextDisabled(u8"%.1f FPS", ImGui::GetIO().Framerate);
 
+    ImGui::End();
+}
+
+void ImGuiLayer::DrawSettingsWindow(GameSession& session, AppSettings& settings) {
+    ImGui::SetNextWindowSize(ImVec2(430.0f, 520.0f), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin(u8"设置 · 按键与视角", &showSettings_)) {
+        ImGui::End();
+        return;
+    }
+    ImGui::TextDisabled(u8"改完立即生效，退出时自动写入 lantern.ini");
+
+    if (ImGui::CollapsingHeader(u8"按键绑定", ImGuiTreeNodeFlags_DefaultOpen)) {
+        for (int i = 0; i < kActionCount; ++i) {
+            const EAction action = static_cast<EAction>(i);
+            ImGui::Text(u8"%s", ActionName(action));
+            ImGui::SameLine(140.0f);
+            const bool waiting = (pendingRebind_ == i);
+            char label[96] = {0};
+            std::snprintf(label, sizeof(label), u8"%s###bind%d",
+                          waiting ? u8"请按新键（Esc 取消）" : VirtualKeyName(settings.Key(action)),
+                          i);
+            if (ImGui::Button(label, ImVec2(220.0f, 0.0f))) {
+                pendingRebind_ = waiting ? -1 : i;
+            }
+        }
+    }
+
+    if (ImGui::CollapsingHeader(u8"视角", ImGuiTreeNodeFlags_DefaultOpen)) {
+        float sensitivity = settings.lookSensitivity * 1000.0f;
+        if (ImGui::SliderFloat(u8"鼠标灵敏度", &sensitivity, 0.2f, 20.0f, u8"%.2f /1000")) {
+            settings.lookSensitivity = sensitivity / 1000.0f;
+            settings.ClampValues();
+        }
+        ImGui::Checkbox(u8"Y 轴反转", &settings.invertLookY);
+
+        float shoulder = settings.shoulderOffset;
+        if (ImGui::SliderFloat(u8"右肩偏移", &shoulder, -1.0f, 1.2f, u8"%.2f m")) {
+            settings.shoulderOffset = shoulder;
+            settings.ClampValues();
+        }
+        float arm = settings.armLength;
+        if (ImGui::SliderFloat(u8"弹簧臂长度", &arm, 2.0f, 6.0f, u8"%.2f m")) {
+            settings.armLength = arm;
+            settings.ClampValues();
+        }
+        ImGui::TextDisabled(u8"俯仰范围 -60°..70°，FOV 20°..100°");
+        session.SetArmLength(settings.armLength);
+        session.SetShoulderOffset(settings.shoulderOffset);
+    }
+
+    if (ImGui::Button(u8"恢复默认设置", ImVec2(-1.0f, 28.0f))) {
+        settings.ResetToDefaults();
+        pendingRebind_ = -1;
+    }
     ImGui::End();
 }
 
@@ -336,6 +418,29 @@ void ImGuiLayer::DrawOverlay(const SessionSnapshot& snapshot) {
         draw->AddLine(ImVec2(max.x, max.y), ImVec2(max.x - tick, max.y), tickColor, 3.0f);
         draw->AddLine(ImVec2(max.x, max.y), ImVec2(max.x, max.y - tick), tickColor, 3.0f);
 
+        // 三分构图线
+        const ImU32 gridColor = IM_COL32(255, 255, 255, 40);
+        for (int i = 1; i <= 2; ++i) {
+            const float ratio = static_cast<float>(i) / 3.0f;
+            const float x = min.x + (max.x - min.x) * ratio;
+            const float y = min.y + (max.y - min.y) * ratio;
+            draw->AddLine(ImVec2(x, min.y), ImVec2(x, max.y), gridColor, 1.0f);
+            draw->AddLine(ImVec2(min.x, y), ImVec2(max.x, y), gridColor, 1.0f);
+        }
+
+        // 水平仪：|俯仰| ≤ 2° 变绿
+        const float pitchAbs = std::fabs(snapshot.pitchDeg);
+        const bool level = pitchAbs <= 2.0f;
+        const ImU32 levelColor = level ? IM_COL32(120, 230, 140, 210) : IM_COL32(235, 190, 95, 180);
+        float halfWidth = 96.0f * (1.0f - pitchAbs / 45.0f);
+        if (halfWidth < 24.0f) halfWidth = 24.0f;
+        const float levelY = display.y * 0.5f + 46.0f;
+        draw->AddLine(ImVec2(display.x * 0.5f - halfWidth, levelY),
+                      ImVec2(display.x * 0.5f + halfWidth, levelY), levelColor, 2.0f);
+        draw->AddTriangleFilled(ImVec2(display.x * 0.5f, levelY - 6.0f),
+                                ImVec2(display.x * 0.5f - 5.0f, levelY - 13.0f),
+                                ImVec2(display.x * 0.5f + 5.0f, levelY - 13.0f), levelColor);
+
         const ImVec2 center(display.x * 0.5f, display.y * 0.5f);
         draw->AddCircle(center, 6.0f, IM_COL32(245, 205, 120, 190), 16, 1.5f);
         draw->AddLine(ImVec2(center.x - 14.0f, center.y), ImVec2(center.x - 7.0f, center.y),
@@ -346,6 +451,11 @@ void ImGuiLayer::DrawOverlay(const SessionSnapshot& snapshot) {
                       tickColor, 1.5f);
         draw->AddLine(ImVec2(center.x, center.y + 7.0f), ImVec2(center.x, center.y + 14.0f),
                       tickColor, 1.5f);
+    }
+
+    if (snapshot.flash) {
+        // 快门白闪：整屏压白，让"拍到了"这一帧有明确反馈
+        draw->AddRectFilled(ImVec2(0, 0), display, IM_COL32(255, 255, 255, 190));
     }
 
     if (snapshot.state == EGameState::Shot) {

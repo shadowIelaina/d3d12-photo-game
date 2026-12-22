@@ -17,6 +17,9 @@ GameSession::GameSession(const SceneDefinition& scene, const GameConfig& cfg)
 
     actor_.position = scene_.playerStart;
     actor_.yaw = Deg2Rad(scene_.playerYawDeg);
+    rig_.SetOccluders(occluders_);
+    rig_.SetArmLength(cfg_.springArmLength, cfg_);
+    rig_.SetShoulderOffset(cfg_.shoulderOffsetDefault, cfg_);
     rig_.SnapTo(actor_.position, actor_.yaw, cfg_);
     camera_ = rig_.camera;
 }
@@ -70,16 +73,28 @@ void GameSession::Update(float dt, const InputState& input) {
 }
 
 void GameSession::UpdateExplore(float dt, const InputState& input) {
+    // 移动方向相对相机（弹簧臂的 yaw），不是相对角色朝向
     const float moveYaw = rig_.yaw;
     const Vec3 forward(std::sin(moveYaw), 0.0f, std::cos(moveYaw));
     const Vec3 right(std::cos(moveYaw), 0.0f, -std::sin(moveYaw));
-    Vec3 dir = forward * input.moveForward + right * input.moveRight;
-    const float len = dir.Length();
-    if (len > 1.0f) dir = dir / len;
+    Vec3 wish = forward * input.moveForward + right * input.moveRight;
+    const float len = wish.Length();
+    if (len > 1.0f) wish = wish / len;   // 斜向不叠加成 1.41 倍
 
-    if (len > 1e-3f) {
-        controller_.Move(actor_, dir * (cfg_.exploreSpeed * dt), cfg_);
-        const float targetYaw = YawFromDirection(dir);
+    // 三档速度：Shift 冲刺 / Ctrl 慢走 / 默认步行
+    const float speed = input.sprint ? cfg_.sprintSpeed
+                        : input.walk ? cfg_.slowWalkSpeed
+                                     : cfg_.walkSpeed;
+    const Vec3 targetVelocity = wish * speed;
+    const bool wantsMove = wish.LengthSq() > 1e-6f;
+    // 有输入用加速度，松手用减速度（都不会瞬间到 0，手感更接近成品）
+    const float rate = wantsMove ? cfg_.accel : cfg_.decel;
+    actor_.velocity = MoveTowards(actor_.velocity, targetVelocity, rate * dt);
+
+    if (actor_.velocity.LengthSq() > 1e-6f) {
+        controller_.Move(actor_, actor_.velocity * dt, cfg_);
+        // 朝向跟随实际移动方向平滑转身
+        const float targetYaw = YawFromDirection(actor_.velocity);
         const float delta = WrapAngle(targetYaw - actor_.yaw);
         actor_.yaw = WrapAngle(actor_.yaw + delta * ExpSmoothFactor(cfg_.turnSmooth, dt));
     }
@@ -180,6 +195,16 @@ bool GameSession::AdjustFov(float deltaDegrees) {
     return std::fabs(camera_.fovY - before) > 1e-5f;
 }
 
+void GameSession::SetArmLength(float length) {
+    rig_.SetArmLength(length, cfg_);
+    camera_ = rig_.camera;
+}
+
+void GameSession::SetShoulderOffset(float offset) {
+    rig_.SetShoulderOffset(offset, cfg_);
+    camera_ = rig_.camera;
+}
+
 void GameSession::SetAspectRatio(float aspect) {
     aspect_ = Clamp(aspect, 0.5f, 3.0f);
 }
@@ -219,6 +244,21 @@ SessionSnapshot GameSession::BuildSnapshot() const {
     snap.aspect = aspect_;
     snap.time = time_;
     snap.aimAnchorDistance = (camera_.position - aimAnchor_).Length();
+    snap.distanceToSubject = (camera_.position - SubjectCenter()).Length();
+    snap.armLength = rig_.armLength;
+    snap.armBlocked = rig_.armBlocked;
+    snap.pitchDeg = Rad2Deg(camera_.pitch);
+    snap.flash = (snap.state == EGameState::Shot);
+    {
+        const Vec3 toCamera(camera_.position.x - actor_.position.x, 0.0f,
+                            camera_.position.z - actor_.position.z);
+        const Vec3 facing(std::sin(actor_.yaw), 0.0f, std::cos(actor_.yaw));
+        const float length = toCamera.Length();
+        if (length > 1e-4f) {
+            const float cosine = Clamp(Dot(facing, toCamera) / length, -1.0f, 1.0f);
+            snap.azimuthDeg = Rad2Deg(std::acos(cosine));
+        }
+    }
     snap.bars = ComputeLiveBars(BuildJudgeInput(), cfg_);
     snap.hasResult = hasResult_ && snap.state == EGameState::Result;
     snap.result = result_;
@@ -227,10 +267,10 @@ SessionSnapshot GameSession::BuildSnapshot() const {
         case EGameState::Explore:
             snap.hint = snap.inZone
                             ? "已站上定点机位：按 F 进入拍照模式"
-                            : "走到地面光圈中央（灰盒里的固定拍摄点），站定后按 F";
+                            : "走到地面光圈中央（灰盒里的固定拍摄点），站定后按 F（Shift 冲刺 / Ctrl 慢走）";
             break;
         case EGameState::Aim:
-            snap.hint = "鼠标取景 · WASD 微调（0.8 m/s，6 米内）· 滚轮变焦 · 空格快门 · Esc 返回";
+            snap.hint = "鼠标取景 · WASD 微调（0.8 m/s，6 米内）· 滚轮变焦 20°-100° · 空格快门 · Esc 返回";
             break;
         case EGameState::Shot:
             snap.hint = "快门已按下：冻结这一帧";

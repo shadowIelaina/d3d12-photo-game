@@ -3,24 +3,50 @@
 // =============================================================================
 #include "CharacterController.h"
 
+#include <algorithm>
+#include <cmath>
+
 namespace lantern {
 
 void CharacterController::SetColliders(std::vector<Aabb> colliders) {
     colliders_ = std::move(colliders);
 }
 
-Vec3 CharacterController::ResolvePenetration(const Vec3& position, const GameConfig& cfg,
-                                             bool& hit) const {
+bool CharacterController::SlopeAllowed(float rise, float run, const GameConfig& cfg) {
+    if (rise <= 1e-5f) return true;   // 下坡/平地永远允许
+    if (run <= 1e-5f) return false;   // 原地往上抬 = 垂直墙
+    const float slope = std::atan2(rise, run);
+    return slope <= Deg2Rad(cfg.maxSlopeDeg) + 1e-4f;
+}
+
+float CharacterController::GroundHeightAt(const Vec3& position, float feetY,
+                                          const GameConfig& cfg) const {
+    // 灰盒地面固定在 y=0；台面只有"不高过 stepHeight"的才算能站
+    float best = 0.0f;
+    const float limit = feetY + cfg.stepHeight + 1e-3f;
+    for (const Aabb& box : colliders_) {
+        if (position.x < box.min.x || position.x > box.max.x) continue;
+        if (position.z < box.min.z || position.z > box.max.z) continue;
+        if (box.max.y > limit) continue;      // 太高，迈不上去
+        if (box.max.y < 0.0f) continue;
+        best = std::max(best, box.max.y);
+    }
+    return best;
+}
+
+Vec3 CharacterController::ResolvePenetration(const Vec3& position, float feetY,
+                                             const GameConfig& cfg, bool& hit) const {
     Vec3 p = position;
-    p.y = 0.0f;
+    p.y = feetY;
     const float radius = cfg.actorRadius;
 
     // 多迭代几次，避免被两个相邻方块来回推挤
     for (int iter = 0; iter < 4; ++iter) {
         bool moved = false;
         for (const Aabb& box : colliders_) {
-            // 竖直方向不重叠的方块直接跳过（头顶之上 / 脚底之下）
-            if (box.max.y <= 0.02f || box.min.y >= cfg.actorHeight) continue;
+            // 可迈上的矮台阶不算墙；头顶之上 / 脚底之下也跳过
+            if (box.max.y <= feetY + cfg.stepHeight + 1e-3f) continue;
+            if (box.min.y >= feetY + cfg.actorHeight) continue;
 
             const float clampedX = Clamp(p.x, box.min.x, box.max.x);
             const float clampedZ = Clamp(p.z, box.min.z, box.max.z);
@@ -62,12 +88,27 @@ Vec3 CharacterController::ResolvePenetration(const Vec3& position, const GameCon
 
 bool CharacterController::Move(CharacterState& state, const Vec3& displacement,
                                const GameConfig& cfg) const {
-    Vec3 target = state.position + displacement;
-    target.y = 0.0f;
+    const Vec3 before = state.position;
+    Vec3 target = before + displacement;
+
     bool hit = false;
-    const Vec3 resolved = ResolvePenetration(target, cfg, hit);
-    state.position = resolved;
-    state.position.y = 0.0f;  // 灰盒没有高度差，脚底始终贴地
+    const Vec3 resolved = ResolvePenetration(Vec3(target.x, before.y, target.z), before.y, cfg, hit);
+
+    const float dx = resolved.x - before.x;
+    const float dz = resolved.z - before.z;
+    const float run = std::sqrt(dx * dx + dz * dz);
+    const float groundY = GroundHeightAt(resolved, before.y, cfg);
+    const float rise = groundY - before.y;
+
+    // 台阶高度以内直接迈上去；超过台阶高度的抬升才用 45° 坡度规则否决
+    const bool isStep = rise <= cfg.stepHeight + 1e-4f;
+    if (!isStep && run > 1e-4f && rise > 1e-4f && !SlopeAllowed(rise, run, cfg)) {
+        state.position = before;
+        state.velocity = Vec3(0.0f, 0.0f, 0.0f);
+        return true;
+    }
+
+    state.position = Vec3(resolved.x, groundY, resolved.z);
     return hit;
 }
 

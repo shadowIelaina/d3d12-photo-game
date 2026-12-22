@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 
+#include "AppSettings.h"
 #include "GfxDevice.h"
 #include "ImGuiLayer.h"
 #include "Renderer.h"
@@ -26,6 +27,8 @@ private:
     bool CreateAppWindow(HINSTANCE instance, int showCmd);
     bool Initialize();
     void Tick(float dt);
+    void LoadSettings();
+    void SaveSettings();
     void UpdateSessionInput(float dt);
     void HandleActionKeys();
     void UpdateMouseCapture();
@@ -47,6 +50,8 @@ private:
     bool capturingMouse_ = false;
     bool uiReady_ = false;          // ImGui 上下文就绪后才允许转发窗口消息
     bool noImgui_ = false;          // --no-imgui：完全跳过 ImGui
+    AppSettings settings_;          // 键位 / 灵敏度 / 肩偏移 / 臂长（lantern.ini）
+    int lastKeyDownVk_ = -1;        // 最近一次按键，用于重绑定
     bool firstFrameLogged_ = false; // 首帧只记一次日志
 
     // 退出诊断：原因与退出码最终会写进 lantern.log

@@ -155,25 +155,25 @@ TEST_CASE(会话_快门冻结时间且暂停冻结逻辑) {
     CHECK(session.State() == EGameState::Aim);
 }
 
-TEST_CASE(会话_拍照视场角限制在25到100度) {
+TEST_CASE(会话_拍照视场角限制在20到100度) {
     GameSession session = MakeSessionInZone();
     CHECK(!session.AdjustFov(5.0f));  // 探索态不允许
     CHECK(session.EnterAim());
     const float initial = session.Camera().fovY;
     std::printf("    进入拍照 FOV = %.1f\n", initial);
-    CHECK(initial >= 25.0f && initial <= 100.0f);
+    CHECK(initial >= 20.0f && initial <= 100.0f);
 
     CHECK(session.AdjustFov(1000.0f));
     CHECK_NEAR(session.Camera().fovY, 100.0f, 1e-4);
     CHECK(session.AdjustFov(-1000.0f));
-    CHECK_NEAR(session.Camera().fovY, 25.0f, 1e-4);
+    CHECK_NEAR(session.Camera().fovY, 20.0f, 1e-4);
     CHECK(session.AdjustFov(3.0f));
-    CHECK_NEAR(session.Camera().fovY, 28.0f, 1e-4);
+    CHECK_NEAR(session.Camera().fovY, 23.0f, 1e-4);
 
     // 越界后继续转滚轮不会突破限制
     CHECK(session.AdjustFov(-50.0f));
-    CHECK_NEAR(session.Camera().fovY, 25.0f, 1e-4);
+    CHECK_NEAR(session.Camera().fovY, 20.0f, 1e-4);
     CHECK(!session.AdjustFov(-50.0f));
-    CHECK_NEAR(session.Camera().fovY, 25.0f, 1e-4);
-    std::printf("    FOV 钳制结果 = [%.1f, %.1f]\n", 25.0f, 100.0f);
+    CHECK_NEAR(session.Camera().fovY, 20.0f, 1e-4);
+    std::printf("    FOV 钳制结果 = [%.1f, %.1f]\n", 20.0f, 100.0f);
 }

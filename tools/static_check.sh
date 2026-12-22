@@ -218,8 +218,26 @@ diagnostics = (
     ("Win32App.cpp", "阶段 1/6", "缺少帧阶段日志"),
     ("GfxDevice.cpp", "BeginFrame[", "缺少 BeginFrame 子阶段日志"),
 )
+# v0.2.0：手感与相机参数必须齐全，取景辅助必须在
+imgui_layer = read(os.path.join(root, "src", "render", "d3d12", "ImGuiLayer.cpp"))
+if "PendingRebindAction" not in read(os.path.join(root, "src", "render", "d3d12", "ImGuiLayer.h")):
+    failures.append("ImGuiLayer.h: 缺少按键重绑定入口 PendingRebindAction")
+config_text = read(os.path.join(root, "src", "core", "GameConfig.h"))
+for keyword in ("walkSpeed", "sprintSpeed", "slowWalkSpeed", "accel", "decel",
+                "stepHeight", "maxSlopeDeg", "armMinLength", "armMaxLength",
+                "shoulderOffsetDefault", "lookSensitivityDefault"):
+    if keyword not in config_text:
+        failures.append("GameConfig.h 缺少 v0.2.0 参数：" + keyword)
+for keyword, hint in (("三分构图线", "缺少三分构图线"),
+                      ("水平仪", "缺少水平仪"),
+                      ("snapshot.flash", "缺少快门白闪")):
+    if keyword not in imgui_layer:
+        failures.append("ImGuiLayer.cpp: " + hint)
+
 # ImGui DX12 后端不绑定描述符堆，必须由调用方在 RenderDrawData 前 SetDescriptorHeaps
 imgui_layer = read(os.path.join(root, "src", "render", "d3d12", "ImGuiLayer.cpp"))
+if "PendingRebindAction" not in read(os.path.join(root, "src", "render", "d3d12", "ImGuiLayer.h")):
+    failures.append("ImGuiLayer.h: 缺少按键重绑定入口 PendingRebindAction")
 if "ImGui_ImplDX12_RenderDrawData" in imgui_layer and "SetDescriptorHeaps" not in imgui_layer:
     failures.append("ImGuiLayer.cpp: 调用 ImGui_ImplDX12_RenderDrawData 前缺少 SetDescriptorHeaps")
 for file_name, keyword, hint in diagnostics:

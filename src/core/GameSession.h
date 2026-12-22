@@ -32,10 +32,13 @@ public:
     bool Retake();            // Result -> Aim，机位/朝向原样恢复
     bool ReturnToExplore();   // Aim/Result -> Explore
     bool TogglePause();       // Explore/Aim/Result <-> Pause
-    bool AdjustFov(float deltaDegrees);  // 仅拍照模式，钳制到 25..100
+    bool AdjustFov(float deltaDegrees);  // 仅拍照模式，钳制到 photoFovMin..photoFovMax（20..100）
 
-    // ---- 外部环境 ----
+    // ---- 外部环境 / 设置 ----
     void SetAspectRatio(float aspect);
+    // 设置面板 / ini：弹簧臂长度与右肩偏移
+    void SetArmLength(float length);
+    void SetShoulderOffset(float offset);
     void SetPlayerPosition(const Vec3& position, float yaw);
 
     // ---- 只读访问 ----

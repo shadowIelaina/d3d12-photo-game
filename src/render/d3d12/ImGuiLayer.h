@@ -5,6 +5,7 @@
 // =============================================================================
 #if defined(_WIN32)
 
+#include "AppSettings.h"
 #include "GfxDevice.h"
 
 #include "../../core/GameSession.h"
@@ -18,16 +19,24 @@ public:
     void Shutdown();
 
     void NewFrame();
-    void Draw(GameSession& session, const SessionSnapshot& snapshot, GfxDevice& gfx);
+    void Draw(GameSession& session, const SessionSnapshot& snapshot, GfxDevice& gfx,
+              AppSettings& settings);
+
+    // 设置面板里点了"重绑定"后，由 Win32 层读走并等待下一个按键
+    int PendingRebindAction() const { return pendingRebind_; }
+    void CancelRebind() { pendingRebind_ = -1; }
 
 private:
     void LoadFonts();
     void ApplyStyle();
     void DrawHud(GameSession& session, const SessionSnapshot& snapshot);
     void DrawOverlay(const SessionSnapshot& snapshot);
+    void DrawSettingsWindow(GameSession& session, AppSettings& settings);
 
     bool fontLoaded_ = false;
     bool heapBindLogged_ = false;
+    bool showSettings_ = false;
+    int pendingRebind_ = -1;
 };
 
 } // namespace gfx

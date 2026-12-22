@@ -4,7 +4,7 @@
 #   Linux / Windows：生成纯逻辑测试（不依赖 D3D12）
 # =============================================================================
 cmake_minimum_required(VERSION 3.20)
-project(LanternPhotographer VERSION 0.1.9 LANGUAGES CXX)
+project(LanternPhotographer VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -30,6 +30,7 @@ add_library(lantern_core STATIC
     src/core/CharacterController.cpp
     src/core/CameraRig.cpp
     src/core/GameSession.cpp
+    src/core/AppSettings.cpp
 )
 target_include_directories(lantern_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
 if(MSVC)
@@ -50,6 +51,8 @@ if(LANTERN_BUILD_TESTS)
         tests/test_aim_bounds.cpp
         tests/test_judge.cpp
         tests/test_geometry.cpp
+        tests/test_camera.cpp
+        tests/test_settings.cpp
     )
     target_link_libraries(lantern_logic_tests PRIVATE lantern_core)
     target_include_directories(lantern_logic_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
