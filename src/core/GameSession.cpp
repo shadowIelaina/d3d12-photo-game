@@ -21,7 +21,8 @@ GameSession::GameSession(const SceneDefinition& scene, const GameConfig& cfg)
     rig_.SetArmLength(cfg_.springArmLength, cfg_);
     rig_.SetShoulderOffset(cfg_.shoulderOffsetDefault, cfg_);
     rig_.SnapTo(actor_.position, actor_.yaw, cfg_);
-    camera_ = rig_.camera;
+    // 进场景的第一帧就要看到人物：默认锁定跟随，机位对准人物包围盒中心
+    SyncCameraFromRig();
 }
 
 Vec3 GameSession::SubjectCenter() const {
@@ -40,6 +41,22 @@ void GameSession::AimAtSubject() {
     if (len < 1e-4f) return;
     camera_.yaw = YawFromDirection(dir);
     camera_.pitch = std::asin(Clamp(dir.y / len, -1.0f, 1.0f));
+}
+
+void GameSession::SyncCameraFromRig() {
+    camera_ = rig_.camera;
+    // 锁定跟随模式：朝向不由鼠标决定，而是每帧"看向人物"（包围盒中心），
+    // 首帧、传送、从拍照返回都会走这里，保证进场景就能看到人物。
+    if (cameraMode_ == ECameraMode::Follow) AimAtSubject();
+}
+
+bool GameSession::ToggleCameraMode() {
+    // 拍照态的机位是独立的定点取景相机，切模式没有意义
+    if (fsm_.State() != EGameState::Explore) return false;
+    cameraMode_ = (cameraMode_ == ECameraMode::Follow) ? ECameraMode::Debug : ECameraMode::Follow;
+    // 切回锁定跟随时立刻恢复"对准人物"，不让上一帧的自由朝向残留
+    SyncCameraFromRig();
+    return true;
 }
 
 void GameSession::ClampAimCamera() {
@@ -73,6 +90,18 @@ void GameSession::Update(float dt, const InputState& input) {
 }
 
 void GameSession::UpdateExplore(float dt, const InputState& input) {
+    // 默认锁定跟随：只吃移动输入，视角完全由人物决定；
+    // 调试视角才把手动视角输入（鼠标环绕 / 滚轮变焦 / Q E 升降 / 肩偏移）透给弹簧臂。
+    const bool debugView = (cameraMode_ == ECameraMode::Debug);
+    InputState move = input;
+    if (!debugView) {
+        move.lookYaw = 0.0f;
+        move.lookPitch = 0.0f;
+        move.armZoom = 0.0f;
+        move.shoulderDelta = 0.0f;
+        move.moveUp = 0.0f;
+    }
+
     // 移动方向相对相机（弹簧臂的 yaw），不是相对角色朝向
     const float moveYaw = rig_.yaw;
     const Vec3 forward(std::sin(moveYaw), 0.0f, std::cos(moveYaw));
@@ -99,8 +128,8 @@ void GameSession::UpdateExplore(float dt, const InputState& input) {
         actor_.yaw = WrapAngle(actor_.yaw + delta * ExpSmoothFactor(cfg_.turnSmooth, dt));
     }
 
-    rig_.Update(actor_, input, dt, cfg_);
-    camera_ = rig_.camera;
+    rig_.Update(actor_, move, dt, cfg_);
+    SyncCameraFromRig();
 }
 
 void GameSession::UpdateAim(float dt, const InputState& input) {
@@ -179,7 +208,7 @@ bool GameSession::ReturnToExplore() {
     hasResult_ = false;
     camera_.fovY = cfg_.exploreFov;
     rig_.SnapTo(actor_.position, actor_.yaw, cfg_);
-    camera_ = rig_.camera;
+    SyncCameraFromRig();
     return true;
 }
 
@@ -197,12 +226,12 @@ bool GameSession::AdjustFov(float deltaDegrees) {
 
 void GameSession::SetArmLength(float length) {
     rig_.SetArmLength(length, cfg_);
-    camera_ = rig_.camera;
+    SyncCameraFromRig();
 }
 
 void GameSession::SetShoulderOffset(float offset) {
     rig_.SetShoulderOffset(offset, cfg_);
-    camera_ = rig_.camera;
+    SyncCameraFromRig();
 }
 
 void GameSession::SetAspectRatio(float aspect) {
@@ -214,7 +243,7 @@ void GameSession::SetPlayerPosition(const Vec3& position, float yaw) {
     actor_.position.y = 0.0f;
     actor_.yaw = yaw;
     rig_.SnapTo(actor_.position, actor_.yaw, cfg_);
-    camera_ = rig_.camera;
+    SyncCameraFromRig();
 }
 
 JudgeInput GameSession::BuildJudgeInput() const {
@@ -234,6 +263,7 @@ JudgeInput GameSession::BuildJudgeInput() const {
 SessionSnapshot GameSession::BuildSnapshot() const {
     SessionSnapshot snap;
     snap.state = fsm_.State();
+    snap.cameraMode = cameraMode_;
     snap.camera = camera_;
     snap.actorPosition = actor_.position;
     snap.actorYaw = actor_.yaw;
@@ -268,9 +298,15 @@ SessionSnapshot GameSession::BuildSnapshot() const {
 
     switch (snap.state) {
         case EGameState::Explore:
-            snap.hint = snap.inZone
-                            ? "已站上定点机位：按 F 进入拍照模式"
-                            : "走到地面光圈中央（灰盒里的固定拍摄点），站定后按 F（Shift 冲刺 / Ctrl 慢走）";
+            if (cameraMode_ == ECameraMode::Debug) {
+                snap.hint = snap.inZone
+                                ? "调试视角：右键环绕 · 滚轮缩放臂长 · Q/E 升降 · [ ] 肩偏移 · 已就位，按 F 拍照 · V 回到锁定跟随"
+                                : "调试视角：右键环绕 · 滚轮缩放臂长 · Q/E 升降 · [ ] 肩偏移 · V 回到锁定跟随";
+            } else {
+                snap.hint = snap.inZone
+                                ? "相机锁定跟随提灯者：按 F 进入拍照模式（V 切调试视角）"
+                                : "相机锁定跟随提灯者，走到地面光圈中央按 F（V 切调试视角 · Shift 冲刺 / Ctrl 慢走）";
+            }
             break;
         case EGameState::Aim:
             snap.hint = "鼠标取景 · WASD 微调（0.8 m/s，6 米内）· 滚轮变焦 20°-100° · 空格快门 · Esc 返回";

@@ -38,6 +38,7 @@ public:
     float armLength = 3.6f;      // 当前实际臂长（含遮挡收短）
     float desiredArmLength = 3.6f;  // 玩家设定臂长（2..6）
     float shoulderOffset = 0.45f;   // 右肩偏移
+    float heightOffset = 0.0f;      // 调试视角 Q/E 升降（锁定跟随模式下恒为 0）
     bool armBlocked = false;     // 本帧是否因遮挡被收短
 
 private:

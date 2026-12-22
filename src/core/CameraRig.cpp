@@ -94,6 +94,7 @@ void ThirdPersonRig::SnapTo(const Vec3& actorPosition, float actorYaw, const Gam
     // 传送/初始化：下一帧跟随直接吸附，不要从上一次机位慢慢飘过来
     followValid_ = false;
     releaseTimer_ = 0.0f;
+    heightOffset = 0.0f;  // 回到默认机位（调试视角的升降不跨场景保留）
 }
 
 void ThirdPersonRig::Follow(const Vec3& ideal, const Vec3& actorPosition, float k, float dt) {
@@ -151,6 +152,11 @@ void ThirdPersonRig::Update(const CharacterState& actor, const InputState& input
         shoulderOffset = Clamp(shoulderOffset + input.shoulderDelta, cfg.shoulderOffsetMin,
                                cfg.shoulderOffsetMax);
     }
+    // 调试视角的 Q/E 升降（锁定跟随模式下 GameSession 会把 moveUp 清零）
+    if (std::fabs(input.moveUp) > 1e-6f) {
+        heightOffset = Clamp(heightOffset + input.moveUp * cfg.debugHeightSpeed * dt,
+                             cfg.debugHeightMin, cfg.debugHeightMax);
+    }
 
     const Vec3 focus = FocusPoint(actor.position, cfg);
     const Vec3 offset = ArmOffset(desiredArmLength);
@@ -176,7 +182,8 @@ void ThirdPersonRig::Update(const CharacterState& actor, const InputState& input
     armLength = Lerp(armLength, armTarget, ExpSmoothFactor(armFactor, dt));
     armLength = Clamp(armLength, 0.35f, cfg.armMaxLength);
 
-    const Vec3 ideal = focus + direction * armLength + Vec3(0.0f, cfg.springArmHeight, 0.0f);
+    const Vec3 ideal = focus + direction * armLength +
+                       Vec3(0.0f, cfg.springArmHeight + heightOffset, 0.0f);
     Follow(ideal, actor.position, armFactor, dt);
     // 兜底：平滑出的机位再按真实射线收短一次，贴墙/快扫都不会穿模
     if (ClampToOccluders(focus, cfg)) armBlocked = true;

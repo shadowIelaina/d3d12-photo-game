@@ -21,11 +21,12 @@ namespace {
 
 const char* const kActionNames[kActionCount] = {
     "前进", "后退", "左移", "右移", "冲刺", "慢走", "进拍照", "快门", "重拍", "暂停", "上升", "下降",
+    "切换视角",
 };
 
 const char* const kActionIniKeys[kActionCount] = {
     "Forward", "Back", "Left", "Right", "Sprint", "Walk", "EnterAim", "Shutter", "Retake", "Pause",
-    "Rise", "Lower",
+    "Rise", "Lower", "ToggleCameraMode",
 };
 
 std::string Trim(const std::string& text) {
@@ -109,7 +110,7 @@ bool AppSettings::SetKey(EAction action, int virtualKey) {
 }
 
 void AppSettings::ResetToDefaults() {
-    keys = {{'W', 'S', 'A', 'D', vk::kShift, vk::kControl, 'F', vk::kSpace, 'R', 'P', 'E', 'Q'}};
+    keys = {{'W', 'S', 'A', 'D', vk::kShift, vk::kControl, 'F', vk::kSpace, 'R', 'P', 'E', 'Q', 'V'}};
     lookSensitivity = 0.0022f;
     invertLookY = false;
     shoulderOffset = 0.45f;

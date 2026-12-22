@@ -20,6 +20,10 @@ bool IsPhotoState(EGameState state) {
            state == EGameState::Result;
 }
 
+const char* CameraModeLabel(ECameraMode mode) {
+    return mode == ECameraMode::Debug ? "调试视角" : "锁定跟随";
+}
+
 const char* JudgeStepName(EJudgeStep step) {
     switch (step) {
         case EJudgeStep::Distance: return "距离";

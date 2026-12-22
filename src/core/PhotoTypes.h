@@ -24,6 +24,16 @@ enum class EGameState {
 const char* StateLabel(EGameState state);
 bool IsPhotoState(EGameState state);  // Aim / Shot / Result
 
+// 探索相机模式（v0.3.5）
+//   Follow：默认模式。机位由人物决定，每帧对准人物包围盒中心，忽略一切手动视角输入；
+//   Debug ：调试视角。保留鼠标环绕 / 滚轮变焦 / Q E 升降 / 肩偏移等手动调整能力。
+enum class ECameraMode {
+    Follow = 0,
+    Debug
+};
+
+const char* CameraModeLabel(ECameraMode mode);  // HUD 用的中文短标签
+
 // 每帧输入（由 Win32 层填充，逻辑层不接触任何平台 API）
 struct InputState {
     float moveForward = 0.0f;  // W/S，-1..1
@@ -87,6 +97,7 @@ struct HudBars {
 // 逻辑层交给渲染/HUD 的只读快照
 struct SessionSnapshot {
     EGameState state = EGameState::Explore;
+    ECameraMode cameraMode = ECameraMode::Follow;  // 探索相机模式（默认锁定跟随）
     CameraState camera;
     Vec3 actorPosition{0.0f, 0.0f, 0.0f};
     float actorYaw = 0.0f;

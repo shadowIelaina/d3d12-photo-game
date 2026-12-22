@@ -124,6 +124,7 @@
 | `bool ReturnToExplore()` | `Aim` / `Result` | 回探索，弹簧臂复位 |
 | `bool TogglePause()` | `Explore/Aim/Result` 或 `Pause` | 暂停/恢复 |
 | `bool AdjustFov(float deltaDeg)` | `Aim` | 钳制到 20–100，返回是否变化 |
+| `bool ToggleCameraMode()` | `Explore` | 锁定跟随 ⇄ 调试视角；切回跟随时立刻对准人物 |
 
 返回值 `false` 表示操作被拒绝，调用方不需要额外判断状态。
 
@@ -132,6 +133,7 @@
 | 方法 | 说明 |
 |---|---|
 | `EGameState State()` | 当前状态 |
+| `ECameraMode CameraMode()` | 探索相机模式：`Follow`（默认锁定跟随）/ `Debug`（调试视角） |
 | `bool InShootingZone()` | 角色是否在光圈内（水平距离） |
 | `Vec3 AimAnchor()` | 6 米球心（首次进入拍照的相机位置） |
 | `const CameraState& Camera()` | 当前相机 |
@@ -145,6 +147,7 @@
 | 字段 | 说明 |
 |---|---|
 | `state` | 当前状态 |
+| `cameraMode` | v0.3.5：探索相机模式（`Follow` 锁定时相机每帧对准人物包围盒中心） |
 | `camera` | 位置/偏航/俯仰/FOV |
 | `actorPosition`, `actorYaw` | 角色姿态（用于渲染模型） |
 | `inZone`, `canEnterPhoto` | 光圈判定与 F 提示 |

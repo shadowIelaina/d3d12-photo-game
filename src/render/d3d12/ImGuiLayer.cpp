@@ -189,6 +189,13 @@ void ImGuiLayer::DrawHud(GameSession& session, const SessionSnapshot& snapshot) 
     ImGui::TextColored(StateColor(snapshot.state), u8"%s", StateLabel(snapshot.state));
     ImGui::SameLine();
     ImGui::TextDisabled(u8"｜FOV %.1f°", snapshot.fov);
+    if (snapshot.state == EGameState::Explore) {
+        ImGui::SameLine();
+        const bool debugView = snapshot.cameraMode == ECameraMode::Debug;
+        ImGui::TextColored(debugView ? ImVec4(0.95f, 0.70f, 0.40f, 1.0f)
+                                     : ImVec4(0.48f, 0.85f, 0.62f, 1.0f),
+                           u8"｜视角：%s", CameraModeLabel(snapshot.cameraMode));
+    }
 
     // ---- 目标卡 ----
     ImGui::Separator();
@@ -203,9 +210,15 @@ void ImGuiLayer::DrawHud(GameSession& session, const SessionSnapshot& snapshot) 
     ImGui::TextDisabled(u8"｜距离 %.2f m　方位 %.0f°", snapshot.distanceToSubject,
                         snapshot.azimuthDeg);
     if (snapshot.state == EGameState::Explore) {
-        ImGui::TextDisabled(u8"弹簧臂 %.2f m %s　俯仰 %.0f°　（滚轮缩放 2-6 米，[ ] 调肩偏移）",
-                            snapshot.armLength,
-                            snapshot.armBlocked ? u8"· 被遮挡已收短" : u8"", snapshot.pitchDeg);
+        if (snapshot.cameraMode == ECameraMode::Debug) {
+            ImGui::TextDisabled(u8"弹簧臂 %.2f m %s　俯仰 %.0f°　（调试视角：滚轮 2-6 米，[ ] 肩偏移）",
+                                snapshot.armLength,
+                                snapshot.armBlocked ? u8"· 被遮挡已收短" : u8"", snapshot.pitchDeg);
+        } else {
+            ImGui::TextDisabled(u8"弹簧臂 %.2f m %s　俯仰 %.0f°　（锁定跟随：相机始终对准提灯者）",
+                                snapshot.armLength,
+                                snapshot.armBlocked ? u8"· 被遮挡已收短" : u8"", snapshot.pitchDeg);
+        }
     }
 
     // ---- 四条实时进度条 ----
@@ -333,9 +346,14 @@ void ImGuiLayer::DrawHud(GameSession& session, const SessionSnapshot& snapshot) 
     }
 
     ImGui::Separator();
-    ImGui::TextDisabled(u8"WASD 移动/微调　Shift 冲刺　Ctrl 慢走　Q/E 升降　按住右键转视角");
-    ImGui::TextDisabled(u8"滚轮：探索缩放弹簧臂 / 拍照调 FOV　[ ] 调右肩偏移　F1 设置");
-    ImGui::TextDisabled(u8"F 进拍照　空格 快门　R 重拍　Esc 返回　P 暂停");
+    const bool debugView = snapshot.cameraMode == ECameraMode::Debug;
+    ImGui::TextDisabled(u8"WASD 移动　Shift 冲刺　Ctrl 慢走　V 切换 锁定跟随/调试视角");
+    if (debugView) {
+        ImGui::TextDisabled(u8"调试视角：按住右键环绕　滚轮缩放臂长 2-6 米　Q/E 升降　[ ] 肩偏移");
+    } else {
+        ImGui::TextDisabled(u8"锁定跟随：机位与朝向由人物决定，视角输入仅在调试视角生效");
+    }
+    ImGui::TextDisabled(u8"拍照：滚轮调 FOV　F 进拍照　空格 快门　R 重拍　Esc 返回　P 暂停　F1 设置");
     ImGui::TextDisabled(u8"%.1f FPS", ImGui::GetIO().Framerate);
 
     ImGui::End();
@@ -385,6 +403,8 @@ void ImGuiLayer::DrawSettingsWindow(GameSession& session, AppSettings& settings,
             settings.ClampValues();
         }
         ImGui::TextDisabled(u8"俯仰范围 -60°..70°，FOV 20°..100°");
+        ImGui::TextDisabled(u8"这里的臂长/肩偏移是默认机位参数；游戏内的鼠标环绕、滚轮、Q/E");
+        ImGui::TextDisabled(u8"只在「调试视角」生效（探索态按 V 切换）");
         session.SetArmLength(settings.armLength);
         session.SetShoulderOffset(settings.shoulderOffset);
     }

@@ -34,6 +34,12 @@ public:
     bool TogglePause();       // Explore/Aim/Result <-> Pause
     bool AdjustFov(float deltaDegrees);  // 仅拍照模式，钳制到 photoFovMin..photoFovMax（20..100）
 
+    // ---- 探索相机模式（v0.3.5）----
+    // 默认 Follow：机位由人物决定、每帧对准人物包围盒中心，忽略手动视角输入；
+    // Debug：保留鼠标环绕 / 滚轮变焦 / Q E 升降 / 肩偏移。仅探索态可切换。
+    bool ToggleCameraMode();
+    ECameraMode CameraMode() const { return cameraMode_; }
+
     // ---- 外部环境 / 设置 ----
     void SetAspectRatio(float aspect);
     // 设置面板 / ini：弹簧臂长度与右肩偏移
@@ -64,6 +70,8 @@ public:
 private:
     void UpdateExplore(float dt, const InputState& input);
     void UpdateAim(float dt, const InputState& input);
+    // 把弹簧臂机位同步到 camera_；锁定跟随模式下再把朝向对准人物
+    void SyncCameraFromRig();
     void AimAtSubject();
     void ClampAimCamera();
     Vec3 SubjectCenter() const;
@@ -82,6 +90,7 @@ private:
     CharacterState actor_;
     CameraState camera_;
     Vec3 aimAnchor_{0.0f, 0.0f, 0.0f};
+    ECameraMode cameraMode_ = ECameraMode::Follow;  // 默认锁定跟随人物
     float photoFov_ = 55.0f;
     float time_ = 0.0f;
     float aspect_ = 16.0f / 9.0f;

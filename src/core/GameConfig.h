@@ -45,6 +45,10 @@ struct GameConfig {
     float shoulderOffsetMax = 1.2f;     // 右肩偏移上限
     float lookSensitivityDefault = 0.0022f;  // 鼠标灵敏度（弧度/像素）
     bool invertLookYDefault = false;    // Y 轴反转
+    // v0.3.5 调试视角：Q/E 升降（默认的锁定跟随模式恒为 0，画面只由人物决定）
+    float debugHeightSpeed = 1.6f;      // 升降速度 m/s
+    float debugHeightMin = -1.0f;       // 相对默认机位的升降下限 m
+    float debugHeightMax = 2.5f;        // 升降上限 m
 
     // ---------------- 拍照模式 ----------------
     float photoFovMin = 20.0f;          // 拍照 FOV 下限（v0.2.0：25 → 20）

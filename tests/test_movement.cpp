@@ -13,6 +13,14 @@ const SceneDefinition& Greybox() { return *FindScene("greybox_01"); }
 
 // 水平位移长度
 float HorizontalDistance(const Vec3& a, const Vec3& b) { return (a - b).XZ().Length(); }
+
+// 相机前向 与 "相机→人物包围盒中心" 的夹角（度）：0 = 正对着人物
+float AimErrorDeg(const GameSession& session) {
+    const Vec3 target = session.BuildJudgeInput().subjectCenter;
+    const Vec3 dir = Normalize(target - session.Camera().position);
+    const float cosine = Clamp(Dot(session.Camera().Forward(), dir), -1.0f, 1.0f);
+    return Rad2Deg(std::acos(cosine));
+}
 } // namespace
 
 TEST_CASE(弹簧臂_默认位于角色身后) {
@@ -123,6 +131,92 @@ TEST_CASE(移动_相机跟着角色走且相对机位不变) {
     CHECK_NEAR(session.Camera().fovY, cfg.exploreFov, 1e-4f);  // 探索 FOV 仍是 60°
     std::printf("    走 1.5 秒后角色 z = %.2f，相机相对偏移 (%.2f, %.2f, %.2f)\n",
                 session.Character().position.z, offset2.x, offset2.y, offset2.z);
+}
+
+TEST_CASE(相机模式_默认锁定跟随并始终对准人物) {
+    GameSession session(Greybox());
+    const GameConfig cfg = session.Config();
+    CHECK(session.CameraMode() == ECameraMode::Follow);
+
+    // 进场景第一帧：相机就对准人物包围盒中心，且在人物身后上方
+    CHECK(AimErrorDeg(session) < 0.5f);
+    const Vec3 spawnCamera = session.Camera().position;
+    CHECK(spawnCamera.y > 1.5f);
+    CHECK(spawnCamera.y < 2.2f);
+    CHECK_NEAR((spawnCamera - session.BuildJudgeInput().subjectCenter).Length(), 3.7f, 0.3f);
+
+    // 边走边灌"干扰输入"：鼠标环绕 / 滚轮变焦 / Q E 升降在默认模式下必须被忽略
+    InputState input;
+    input.moveForward = 1.0f;
+    input.lookYaw = 0.05f;
+    input.lookPitch = 0.03f;
+    input.armZoom = 1.0f;
+    input.moveUp = 1.0f;
+    float worstAim = 0.0f;
+    for (int i = 0; i < 90; ++i) {
+        session.Update(0.016f, input);
+        worstAim = std::max(worstAim, AimErrorDeg(session));
+    }
+    CHECK(worstAim < 0.5f);                                    // 全程正对人物
+    CHECK(session.Character().position.z > -9.0f + 3.0f);       // 移动输入仍然有效
+    CHECK_NEAR(session.BuildSnapshot().armLength, cfg.springArmLength, 0.05f);  // 滚轮无效
+    CHECK_NEAR(session.Camera().position.y, spawnCamera.y, 0.05f);              // Q/E 无效
+    std::printf("    默认模式：首帧对准误差 %.2f°，边走边灌干扰输入后最大 %.2f°，"
+                "臂长 %.2f m，机位高度 %.2f m\n",
+                AimErrorDeg(session), worstAim, session.BuildSnapshot().armLength,
+                session.Camera().position.y);
+}
+
+TEST_CASE(相机模式_切到调试视角才允许手动调机位) {
+    GameSession session(Greybox());
+    const GameConfig cfg = session.Config();
+    CHECK(session.ToggleCameraMode());
+    CHECK(session.CameraMode() == ECameraMode::Debug);
+
+    // 鼠标环绕
+    const float yawBefore = session.Camera().yaw;
+    InputState look;
+    look.lookYaw = 0.08f;
+    for (int i = 0; i < 10; ++i) session.Update(0.016f, look);
+    CHECK(std::fabs(WrapAngle(session.Camera().yaw - yawBefore)) > 0.5f);
+    CHECK(AimErrorDeg(session) > 5.0f);  // 手动机位后不再强制对准人物
+
+    // 滚轮变焦：滚一格臂长目标 -0.5 米（平滑收敛）
+    InputState zoom;
+    zoom.armZoom = 1.0f;
+    const float armBefore = session.BuildSnapshot().armLength;
+    session.Update(0.016f, zoom);
+    CHECK(session.BuildSnapshot().armLength < armBefore - 0.05f);
+    for (int i = 0; i < 30; ++i) session.Update(0.016f, InputState{});
+    const float armAfter = session.BuildSnapshot().armLength;
+    CHECK_NEAR(armAfter, armBefore - cfg.armZoomStep, 0.05f);
+
+    // Q/E 升降
+    InputState up;
+    up.moveUp = 1.0f;
+    const float heightBefore = session.Camera().position.y;
+    for (int i = 0; i < 20; ++i) session.Update(0.016f, up);
+    CHECK(session.Camera().position.y > heightBefore + 0.2f);
+
+    // 切回锁定跟随：立刻恢复"对准人物"
+    CHECK(session.ToggleCameraMode());
+    CHECK(AimErrorDeg(session) < 0.5f);
+    std::printf("    调试视角：环绕 %.0f°、臂长 %.2f→%.2f m、机位高度 %.2f→%.2f m；"
+                "切回后对准误差 %.2f°\n",
+                Rad2Deg(std::fabs(WrapAngle(session.Camera().yaw - yawBefore))), armBefore,
+                armAfter, heightBefore, session.Camera().position.y, AimErrorDeg(session));
+}
+
+TEST_CASE(相机模式_拍照态不能切换且返回后重新对准人物) {
+    GameSession session(Greybox());
+    session.SetPlayerPosition(Vec3(0.0f, 0.0f, 0.0f), 0.0f);  // 定点机位中心
+    CHECK(session.EnterAim());
+    CHECK(!session.ToggleCameraMode());  // 拍照态机位独立，切模式无意义
+    CHECK(session.CameraMode() == ECameraMode::Follow);
+
+    CHECK(session.ReturnToExplore());
+    CHECK(AimErrorDeg(session) < 0.5f);  // 返回探索后仍锁定对准人物
+    std::printf("    拍照态拒绝切换；返回探索后对准误差 %.2f°\n", AimErrorDeg(session));
 }
 
 TEST_CASE(胶囊碰撞_无法穿过灰盒方块) {

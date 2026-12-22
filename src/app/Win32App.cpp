@@ -319,6 +319,11 @@ void Win32App::HandleActionKeys() {
     if (WasKeyPressed(settings_.Key(EAction::Shutter))) session_->Shutter();
     if (WasKeyPressed(settings_.Key(EAction::Retake))) session_->Retake();
     if (WasKeyPressed(settings_.Key(EAction::Pause))) session_->TogglePause();
+    if (WasKeyPressed(settings_.Key(EAction::ToggleCameraMode))) {
+        if (session_->ToggleCameraMode()) {
+            log::Info("探索视角切换为：%s", CameraModeLabel(session_->CameraMode()));
+        }
+    }
     if (WasKeyPressed(VK_ESCAPE)) {
         if (session_->State() == EGameState::Aim || session_->State() == EGameState::Result) {
             session_->ReturnToExplore();
@@ -327,7 +332,10 @@ void Win32App::HandleActionKeys() {
 }
 
 void Win32App::UpdateMouseCapture() {
-    const bool wantCapture = (GetForegroundWindow() == hwnd_) && IsKeyDown(VK_RBUTTON);
+    // 锁定跟随模式下不需要鼠标环绕：不抓鼠标，避免出现"光标消失但视角不动"
+    const bool debugView = session_ && session_->CameraMode() == ECameraMode::Debug;
+    const bool wantCapture =
+        (GetForegroundWindow() == hwnd_) && IsKeyDown(VK_RBUTTON) && debugView;
     if (wantCapture && !capturingMouse_) {
         const POINT center = ClientCenter();
         SetCursorPos(center.x, center.y);

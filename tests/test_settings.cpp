@@ -16,7 +16,8 @@ TEST_CASE(设置_默认键位是WASD加ShiftCtrl) {
     CHECK((settings.Key(EAction::Walk)) == (vk::kControl));
     CHECK((settings.Key(EAction::EnterAim)) == (static_cast<int>('F')));
     CHECK((settings.Key(EAction::Shutter)) == (vk::kSpace));
-    CHECK(kActionCount == 12);
+    CHECK((settings.Key(EAction::ToggleCameraMode)) == (static_cast<int>('V')));
+    CHECK(kActionCount == 13);
 }
 
 TEST_CASE(设置_重绑定与非法键码) {
@@ -49,7 +50,7 @@ TEST_CASE(设置_ini往返一致) {
     CHECK((b.invertLookY) == (true));
     CHECK_NEAR(b.shoulderOffset, a.shoulderOffset, 1e-4f);
     CHECK_NEAR(b.armLength, a.armLength, 1e-4f);
-    std::printf("    ini 往返：12 个键位 + 4 项视图参数一致\n");
+    std::printf("    ini 往返：%d 个键位 + 4 项视图参数一致\n", kActionCount);
 }
 
 TEST_CASE(设置_ini越界值被钳制) {
