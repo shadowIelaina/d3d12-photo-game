@@ -74,6 +74,53 @@ float ThirdPersonRig::AllowedArmLength(const Vec3& pivot, const Vec3& direction,
     return Clamp(allowed, cfg.armMinLength, cfg.armMaxLength);
 }
 
+void ThirdPersonRig::SearchAvoid(const Vec3& pivot, float baseYaw, float basePitch, float wanted,
+                                 const GameConfig& cfg, float& pitchOffset,
+                                 float& yawOffset) const {
+    pitchOffset = 0.0f;
+    yawOffset = 0.0f;
+
+    const float stepP = Deg2Rad(cfg.avoidPitchStepDeg);
+    const float maxP = Deg2Rad(cfg.avoidPitchMaxDeg);
+    const float stepY = Deg2Rad(cfg.avoidYawStepDeg);
+    const float maxY = Deg2Rad(cfg.avoidYawMaxDeg);
+    // 注意方向约定：机位 = 枢轴 - forward(pitch) * 臂长，所以"把相机抬高"是
+    // pitch 变小（更负），下限是 springPitchMin。
+    const float liftLimit = Deg2Rad(cfg.springPitchMin);
+    if (stepP <= 0.0f && stepY <= 0.0f) return;
+
+    auto clear = [&](float yawRad, float pitchRad) {
+        const Vec3 dir = -ForwardFromYawPitch(yawRad, pitchRad);
+        return AllowedArmLength(pivot, dir, wanted, cfg) >= wanted - 1e-3f;
+    };
+
+    // 1) 优先抬高：相机沿球面往上挪，越过矮墙/柱子顶部
+    for (float up = stepP; up <= maxP + 1e-4f; up += stepP) {
+        const float p = std::max(basePitch - up, liftLimit);
+        if (clear(baseYaw, p)) {
+            pitchOffset = p - basePitch;
+            return;
+        }
+        if (p <= liftLimit + 1e-4f) break;
+    }
+
+    // 2) 再横向偏转：先当前高度，再抬到上限后左右扫
+    for (int lift = 0; lift < 2; ++lift) {
+        const float p = (lift == 0) ? basePitch : std::max(basePitch - maxP, liftLimit);
+        const float yaws[2] = {1.0f, -1.0f};
+        for (float dy = stepY; dy <= maxY + 1e-4f; dy += stepY) {
+            for (float sign : yaws) {
+                if (clear(baseYaw + sign * dy, p)) {
+                    pitchOffset = p - basePitch;
+                    yawOffset = sign * dy;
+                    return;
+                }
+            }
+        }
+    }
+    // 3) 球面上找不到：交给收臂（调用方按 AllowedArmLength 收短）
+}
+
 void ThirdPersonRig::SetArmLength(float length, const GameConfig& cfg) {
     desiredArmLength = Clamp(length, cfg.armMinLength, cfg.armMaxLength);
     armLength = desiredArmLength;
@@ -96,6 +143,8 @@ void ThirdPersonRig::SnapTo(const Vec3& actorPosition, float actorYaw, const Gam
     camera.yaw = yaw;
     camera.pitch = pitch;
     camera.fovY = cfg.exploreFov;
+    avoidPitch = 0.0f;
+    avoidYaw = 0.0f;
 }
 
 void ThirdPersonRig::Update(const CharacterState& actor, const InputState& input, float dt,
@@ -113,7 +162,32 @@ void ThirdPersonRig::Update(const CharacterState& actor, const InputState& input
 
     // ---- 2. 取当帧真实枢轴（不平滑）并做弹簧臂射线 ----
     const Vec3 pivot = PivotPoint(actor.position, cfg);
-    const Vec3 direction = -ForwardFromYawPitch(yaw, pitch);  // 单位向量：枢轴 → 相机
+
+    // ---- 2b. 遮挡规避：期望机位被挡住时，先在球面上抬高/横向绕开 ----
+    const bool userTurning = (std::fabs(input.lookYaw) + std::fabs(input.lookPitch)) > 1e-5f;
+    float targetPitch = 0.0f;
+    float targetYaw = 0.0f;
+    if (cfg.avoidEnabled && !userTurning) {
+        const Vec3 wantedDir = -ForwardFromYawPitch(yaw, pitch);
+        if (AllowedArmLength(pivot, wantedDir, desiredArmLength, cfg) <
+            desiredArmLength - 1e-3f) {
+            SearchAvoid(pivot, yaw, pitch, desiredArmLength, cfg, targetPitch, targetYaw);
+        }
+    }
+    // 玩家一转视角就让位（输入优先）：目标归零 + 更快收敛，仍受每帧限速约束
+    const float avoidK = userTurning ? cfg.avoidSmoothK * cfg.avoidUserBoost : cfg.avoidSmoothK;
+    const float maxStep = Deg2Rad(cfg.avoidMaxSpeedDeg) * dt;
+    auto approach = [&](float current, float target) {
+        const float next = Lerp(current, target, ExpSmoothFactor(avoidK, dt));
+        return current + Clamp(next - current, -maxStep, maxStep);
+    };
+    avoidPitch = approach(avoidPitch, targetPitch);
+    avoidYaw = approach(avoidYaw, targetYaw);
+
+    const float effYaw = yaw + avoidYaw;
+    const float effPitch =
+        Clamp(pitch + avoidPitch, Deg2Rad(cfg.springPitchMin), Deg2Rad(cfg.springPitchMax));
+    const Vec3 direction = -ForwardFromYawPitch(effYaw, effPitch);  // 单位向量：枢轴 → 相机
 
     const float allowed = AllowedArmLength(pivot, direction, desiredArmLength, cfg);
     armBlocked = allowed < desiredArmLength - 1e-3f;
@@ -134,8 +208,8 @@ void ThirdPersonRig::Update(const CharacterState& actor, const InputState& input
     // ---- 5. LookAt 真实枢轴，枢轴必在画面中心 ----
     camera.lookAtValid = true;
     camera.lookAt = pivot;
-    camera.yaw = yaw;
-    camera.pitch = pitch;
+    camera.yaw = effYaw;
+    camera.pitch = effPitch;
     camera.fovY = cfg.exploreFov;
 }
 

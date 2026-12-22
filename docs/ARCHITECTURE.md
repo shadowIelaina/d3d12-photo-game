@@ -331,6 +331,23 @@
   参数集中在 `GameConfig`（`jumpSpeed / gravity / flyVerticalSpeed / flyMaxHeight / flyEnabled`），
   后续要调手感只改数值。
 
+### ADR-19：遮挡时先在枢轴球面上找机位（抬高 → 横移），最后才收臂
+
+- **选择**：`ThirdPersonRig::SearchAvoid` 在"枢轴为球心、臂长为半径"的球面上按固定步长
+  采样候选机位：先把俯仰往抬高方向推（每步 4°，上限 40°），再在当前高度左右偏转
+  （每步 6°，单侧上限 60°），最后在抬高上限处再左右扫一遍；全部命中遮挡才退回
+  `AllowedArmLength` 收臂（保留 0.8 m 下限与 10 m/s 收短限速）。
+- **方向约定坑**：机位 = 枢轴 − forward(pitch)·臂长，所以"把相机抬高"对应 pitch **变小**
+  （更负，下限 `springPitchMin`），一开始写成 `pitch + 步长` 会让相机往下钻。
+- **平滑与让位**：规避角（`avoidPitch/avoidYaw`）是独立状态，用 `avoidSmoothK` 指数平滑，
+  并再按 `avoidMaxSpeedDeg`（120°/s）限速，保证单帧变化有上限；
+  一旦检测到鼠标输入（`|lookYaw|+|lookPitch| > 0`），目标立刻归零并按
+  `avoidUserBoost` 倍率快速收敛 —— 输入优先，不跟玩家抢控制。
+- **居中不受影响**：无论机位挪到球面哪一点，`View` 仍然 `LookAt` 真实枢轴，
+  所以 F3 的 NDC 恒为 0（实测 3e-7）。
+- **取舍**：抬高的代价是构图俯角变陡（会看到更多地面），横向偏转会短暂偏离玩家要求的方位；
+  两者都比"把人物拉大"更符合拍照游戏的观感，所以排序是抬高 → 横移 → 收臂。
+
 ---
 
 ## 3. 分层与依赖规则
