@@ -82,7 +82,7 @@
 ```text
 lantern-photographer/
 ├─ CMakeLists.txt              # Windows D3D12 目标 + 跨平台逻辑测试目标 + 烘焙工具目标（可选）
-├─ 启动游戏.bat                # 双击：检测 VS2022/CMake → 首次构建 → 启动 exe
+├─ 启动游戏.bat                # 双击：检测 VS2022/CMake → 每次增量构建 → 启动 exe
 ├─ README.md
 ├─ assets/                     # 离线烘焙产物（随包分发，运行时从 exe 同级读取）
 │  ├─ models/<道具>/            # .lmesh（顶点/索引）+ .lmat（材质）+ textures/*.dds
@@ -184,13 +184,16 @@ Debug 构建会尝试启用 D3D12 调试层（需要安装「图形工具」可�
    构建工具**优先使用 VS 自带的 CMake**
    （`Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe`），
    找不到时才查询系统 `PATH`；
-2. **首次运行**会在工程根目录自动执行
-   `cmake -S . -B build -G "Visual Studio 17 2022" -A x64`
-   和 `cmake --build build --config Release --parallel`，成功后启动 exe；
-3. 如果 `build\Release\LanternPhotographer.exe` 已存在，则**跳过构建直接启动**；
+2. **首次运行**（没有 `build\CMakeCache.txt`）会先配置
+   `cmake -S . -B build -G "Visual Studio 17 2022" -A x64`；
+3. **每次启动都先做一次增量构建**：`cmake --build build --config Release --parallel`。
+   源码没有改动时 CMake 只比对时间戳，几秒内返回；拉取代码后**不需要再手动删除
+   `build` 目录**，也不会再出现"改了代码却启动了旧 exe"的情况；
+   构建失败时窗口会停住并显示明确错误，**不会**回退去启动旧的 exe；
 4. 缺少工具链或 CMake、配置失败或编译失败时，窗口会**停住**并显示中文错误提示，
    按任意键才关闭，方便截图反馈；
-5. 想强制重新构建时，删除根目录的 `build` 文件夹再双击即可。
+5. 只有在 `build` 缓存本身坏了（例如换过 CMake 生成器、挪过工程目录）时才需要
+   删除根目录的 `build` 文件夹再双击。
 
 注意：
 

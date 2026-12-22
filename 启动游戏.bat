@@ -15,15 +15,7 @@ set "EXE=%BUILD_DIR%\Release\LanternPhotographer.exe"
 set "MSG=%~dp0tools\msg"
 set "LOGFILE=%~dp0%BUILD_DIR%\Release\lantern.log"
 
-if exist "%EXE%" goto :launch_ready
-goto :need_build
-
-:launch_ready
-call :say ok_built.txt
-goto :launch
-
-:need_build
-call :say need_build.txt
+call :say build_check.txt
 
 rem ---------- 1. find VS2022 or Build Tools 2022 ----------
 rem -products * is required, otherwise vswhere hides Build Tools instances
@@ -71,11 +63,17 @@ goto :err_cmake
 :cmake_ok
 call :say cmake_ok.txt
 
-rem ---------- 3. first configure and Release build ----------
+rem ---------- 3. configure on first run, then always incremental build ----------
+rem Every launch builds first: the old "exe exists -> skip build" path is gone,
+rem so a freshly pulled change can never be masked by a stale exe. When nothing
+rem changed, cmake --build only re-checks timestamps and returns in seconds.
+if exist "%BUILD_DIR%\CMakeCache.txt" goto :build
+
 call :say configuring.txt
 "%CMAKE%" -S . -B "%BUILD_DIR%" -G "Visual Studio 17 2022" -A x64
 if errorlevel 1 goto :err_configure
 
+:build
 call :say building.txt
 "%CMAKE%" --build "%BUILD_DIR%" --config Release --parallel
 if errorlevel 1 goto :err_build
