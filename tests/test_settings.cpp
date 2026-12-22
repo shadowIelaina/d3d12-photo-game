@@ -16,7 +16,9 @@ TEST_CASE(设置_默认键位是WASD加ShiftCtrl) {
     CHECK((settings.Key(EAction::Walk)) == (vk::kControl));
     CHECK((settings.Key(EAction::EnterAim)) == (static_cast<int>('F')));
     CHECK((settings.Key(EAction::Shutter)) == (vk::kSpace));
-    CHECK(kActionCount == 12);  // v0.3.7：删掉「切换视角」动作
+    CHECK((settings.Key(EAction::Jump)) == (static_cast<int>('J')));
+    CHECK((settings.Key(EAction::ToggleFly)) == (static_cast<int>('G')));
+    CHECK(kActionCount == 14);  // v0.3.8：新增「跳跃」「飞行开关」
 }
 
 TEST_CASE(设置_重绑定与非法键码) {

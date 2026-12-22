@@ -112,4 +112,19 @@ bool CharacterController::Move(CharacterState& state, const Vec3& displacement,
     return hit;
 }
 
+bool CharacterController::MoveFree(CharacterState& state, const Vec3& displacement,
+                                   const GameConfig& cfg) const {
+    const Vec3 before = state.position;
+    bool hit = false;
+    // 用当前脚底高度做"可迈上/头顶之上"过滤，只有真正的墙才推人；
+    // 竖直分量完全交给调用方（跳跃重力 / 飞行升降）。
+    const Vec3 resolved =
+        ResolvePenetration(Vec3(before.x + displacement.x, before.y, before.z + displacement.z),
+                           before.y, cfg, hit);
+    state.position.x = resolved.x;
+    state.position.z = resolved.z;
+    state.position.y = before.y + displacement.y;
+    return hit;
+}
+
 } // namespace lantern

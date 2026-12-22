@@ -315,6 +315,22 @@
   `CameraModeLabel`、肩偏移（设置项 / ini 键 `ShoulderOffset` / `[ ]` 键位 / 滑块）、
   Q/E 在探索态的升降全部移除；拍照态的定点机位与 `F3` 居中调试保留。
 
+### ADR-18：跳跃 / 飞行，垂直位置由逻辑层积分，相机只跟随枢轴
+
+- **选择**：`CharacterState` 增加 `verticalVelocity / onGround / flying`；
+  `CharacterController::MoveFree` 只解 XZ 穿墙、不吸附地面（原 `Move` 每帧把 y 钉在
+  `GroundHeightAt`，直接导致"跳不起来"）。`GameSession::UpdateExplore` 负责竖直积分：
+  跳跃走 `v += g·dt; y += v·dt`，落地判据 `y ≤ GroundHeightAt(当前 y)`；
+  飞行时清空竖直速度、`y` 钳制到 `[地面, flyMaxHeight]`。
+- **相机零改动**：`ThirdPersonRig::PivotPoint` 本来就是"当帧人物位置 + 1.1 m"，
+  人物 y 一变，枢轴与机位自动同步抬起，臂长/遮挡/居中逻辑完全不动。
+  这是把"相机跟随"建立在"真实枢轴"上的直接收益。
+- **按键**：跳跃 `J`、飞行开关 `G`、升降沿用已有的 `Rise/Lower`（`E`/`Q`）。
+  刻意避开空格（拍照态快门）与 `F`（进拍照），探索态不会误触拍照流程。
+- **取舍**：空中水平控制沿用地面加速度（未做 air control 折扣），飞行也未做速度惯性；
+  参数集中在 `GameConfig`（`jumpSpeed / gravity / flyVerticalSpeed / flyMaxHeight / flyEnabled`），
+  后续要调手感只改数值。
+
 ---
 
 ## 3. 分层与依赖规则

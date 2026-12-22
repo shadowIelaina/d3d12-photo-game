@@ -278,6 +278,9 @@ void Win32App::UpdateSessionInput(float dt) {
         if (IsKeyDown(settings_.Key(EAction::Lower))) input.moveUp -= 1.0f;
         input.sprint = IsKeyDown(settings_.Key(EAction::Sprint));
         input.walk = IsKeyDown(settings_.Key(EAction::Walk));
+        // 边沿触发：跳跃 / 飞行开关（只在探索态生效，拍照态的 F 与空格快门不受影响）
+        input.jump = WasKeyPressed(settings_.Key(EAction::Jump));
+        input.toggleFly = WasKeyPressed(settings_.Key(EAction::ToggleFly));
 
     }
 

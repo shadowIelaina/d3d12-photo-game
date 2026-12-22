@@ -44,6 +44,12 @@ struct GameConfig {
     // 小幅旋转震屏：绕视线（枢轴所在的轴）滚转，枢轴始终留在画面中心
     float shakeRollDeg = 0.25f;         // 满速移动时的最大滚转角度
     float shakeFrequency = 9.0f;        // 抖动频率 Hz
+    // v0.3.8 跳跃 / 飞行（探索态；数值改动只影响手感，不影响判定）
+    float jumpSpeed = 4.2f;             // 跳跃初速度 m/s（约 0.63 m 高、0.6 s 滞空）
+    float gravity = -14.0f;             // 重力加速度 m/s²
+    float flyVerticalSpeed = 2.6f;      // 飞行升降速度 m/s
+    float flyMaxHeight = 12.0f;         // 飞行最大离地高度 m
+    bool flyEnabled = true;             // 飞行开关（关掉后只能跳）
     float lookSensitivityDefault = 0.0022f;  // 鼠标灵敏度（弧度/像素）
     bool invertLookYDefault = false;    // Y 轴反转
 

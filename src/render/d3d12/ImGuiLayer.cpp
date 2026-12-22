@@ -206,6 +206,12 @@ void ImGuiLayer::DrawHud(GameSession& session, const SessionSnapshot& snapshot) 
         ImGui::TextDisabled(u8"臂长 %.2f m %s　俯仰 %.0f°　（轨道：枢轴 1.10 m 恒在画面中心）",
                             snapshot.armLength,
                             snapshot.armBlocked ? u8"· 被遮挡已收短" : u8"", snapshot.pitchDeg);
+        if (snapshot.flying) {
+            ImGui::TextColored(ImVec4(0.55f, 0.82f, 0.98f, 1.0f), u8"飞行中：离地 %.2f m（E 上 / Q 下 / G 落地）",
+                               snapshot.feetHeight);
+        } else if (snapshot.feetHeight > 0.02f) {
+            ImGui::TextDisabled(u8"离地 %.2f m（跳跃中）", snapshot.feetHeight);
+        }
         // F3 居中调试：枢轴 NDC（x/y 接近 0 表示严格居中）
         if (snapshot.showCenterDebug) {
             const float px = snapshot.pivotNdc.x * 0.5f * ImGui::GetIO().DisplaySize.x;
@@ -346,7 +352,7 @@ void ImGuiLayer::DrawHud(GameSession& session, const SessionSnapshot& snapshot) 
     }
 
     ImGui::Separator();
-    ImGui::TextDisabled(u8"WASD 移动　Shift 冲刺　Ctrl 慢走");
+    ImGui::TextDisabled(u8"WASD 移动　Shift 冲刺　Ctrl 慢走　J 跳跃　G 飞行开关（E 上 / Q 下）");
     ImGui::TextDisabled(u8"轨道相机：按住右键环绕　滚轮缩放臂长 0.8-5 米　枢轴点恒在画面正中");
     ImGui::TextDisabled(u8"拍照：滚轮调 FOV　F 进拍照　空格 快门　R 重拍　Esc 返回　P 暂停　F1 设置　F3 居中调试");
     ImGui::TextDisabled(u8"%.1f FPS", ImGui::GetIO().Framerate);

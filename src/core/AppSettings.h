@@ -40,8 +40,10 @@ enum class EAction {
     Shutter,      // 空格
     Retake,       // R
     Pause,        // P
-    Rise,         // E（拍照模式上升）
-    Lower,        // Q（拍照模式下降）
+    Rise,         // E（探索：飞行上升 / 拍照：上升）
+    Lower,        // Q（探索：飞行下降 / 拍照：下降）
+    Jump,         // J（探索态跳跃）
+    ToggleFly,    // G（探索态飞行开关）
     Count
 };
 
@@ -54,7 +56,7 @@ const char* VirtualKeyName(int virtualKey); // 87 → "W"，0x20 → "Space"
 struct AppSettings {
     // 默认：WASD / Shift / Ctrl / F / 空格 / R / P / E / Q / V
     std::array<int, kActionCount> keys{{
-        'W', 'S', 'A', 'D', vk::kShift, vk::kControl, 'F', vk::kSpace, 'R', 'P', 'E', 'Q',
+        'W', 'S', 'A', 'D', vk::kShift, vk::kControl, 'F', vk::kSpace, 'R', 'P', 'E', 'Q', 'J', 'G',
     }};
     float lookSensitivity = 0.0022f;  // 弧度/像素
     bool invertLookY = false;

@@ -35,6 +35,8 @@ struct InputState {
     float armZoom = 0.0f;      // 探索模式：滚轮弹簧臂缩放格数（正 = 拉近）
     bool sprint = false;       // Shift：冲刺
     bool walk = false;         // Ctrl：慢走
+    bool jump = false;         // 探索态跳跃（边沿触发，落地才生效）
+    bool toggleFly = false;    // 探索态飞行开关（边沿触发）
 };
 
 // 八步判定的步骤顺序（前 7 步硬性早退，最后一步只加分）
@@ -87,6 +89,8 @@ struct HudBars {
 struct SessionSnapshot {
     EGameState state = EGameState::Explore;
     CameraState camera;
+    bool flying = false;            // 探索态是否在飞行
+    float feetHeight = 0.0f;        // 脚底世界高度（跳跃/飞行时 HUD 显示）
     bool showCenterDebug = false;   // F3：居中调试覆盖层
     Vec2 pivotNdc{0.0f, 0.0f};      // 枢轴点的 NDC 坐标（应接近 0,0）
     float nearZ = 0.1f;             // 渲染用近裁面

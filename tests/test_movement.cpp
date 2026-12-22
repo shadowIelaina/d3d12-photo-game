@@ -314,3 +314,177 @@ TEST_CASE(碰撞_擦边可以滑过方块) {
     CHECK(actor.position.x > 4.0f);
     std::printf("    擦边后穿过到 x = %.2f（未被卡住）\n", actor.position.x);
 }
+
+// =============================================================================
+// v0.3.8 跳跃 / 飞行 / 相机垂直跟随
+// =============================================================================
+TEST_CASE(跳跃_有初速度与重力并落回地面) {
+    GameSession session(Greybox());
+    const GameConfig cfg = session.Config();
+    session.SetPlayerPosition(Vec3(0.0f, 0.0f, -9.0f), 0.0f);
+
+    InputState jump;
+    jump.jump = true;
+    session.Update(1.0f / 60.0f, jump);   // 第一帧起跳
+    CHECK(session.Character().position.y > 0.0f);
+    CHECK(session.Character().verticalVelocity > 0.0f);
+
+    // 空中松开跳跃键：只受重力，先升后落
+    float apex = 0.0f;
+    int frames = 1;
+    while (!session.Character().onGround && frames < 600) {
+        session.Update(1.0f / 60.0f, InputState{});
+        apex = std::max(apex, session.Character().position.y);
+        ++frames;
+    }
+    CHECK(session.Character().onGround);
+    CHECK_NEAR(session.Character().position.y, 0.0f, 1e-3f);
+    // 理论最高点 = v²/(2g) = 4.2²/(2*14) ≈ 0.63 m
+    const float expectedApex = cfg.jumpSpeed * cfg.jumpSpeed / (-2.0f * cfg.gravity);
+    CHECK_NEAR(apex, expectedApex, 0.06f);
+    // 滞空时间 = 2v/g ≈ 0.6 s
+    CHECK_NEAR(static_cast<float>(frames) / 60.0f, 2.0f * cfg.jumpSpeed / -cfg.gravity, 0.08f);
+    std::printf("    跳跃：最高 %.2f m（理论 %.2f），滞空 %.2f s，落地 y=%.2f\n", apex,
+                expectedApex, static_cast<float>(frames) / 60.0f,
+                session.Character().position.y);
+}
+
+TEST_CASE(跳跃_空中不能二次起跳_落地后可再跳) {
+    GameSession session(Greybox());
+    session.SetPlayerPosition(Vec3(0.0f, 0.0f, -9.0f), 0.0f);
+
+    InputState jump;
+    jump.jump = true;
+    session.Update(1.0f / 60.0f, jump);
+    const float v1 = session.Character().verticalVelocity;
+    for (int i = 0; i < 6; ++i) session.Update(1.0f / 60.0f, InputState{});
+    const float vBeforeSecond = session.Character().verticalVelocity;
+    session.Update(1.0f / 60.0f, jump);   // 空中再按：被拒绝
+    CHECK(session.Character().verticalVelocity < vBeforeSecond);  // 继续受重力
+    CHECK(session.Character().verticalVelocity < v1);
+
+    for (int i = 0; i < 120 && !session.Character().onGround; ++i) {
+        session.Update(1.0f / 60.0f, InputState{});
+    }
+    CHECK(session.Character().onGround);
+    session.Update(1.0f / 60.0f, jump);   // 落地后再跳：可以
+    CHECK(session.Character().verticalVelocity > 0.0f);
+    std::printf("    空中二段跳被拒绝，落地后可再起跳\n");
+}
+
+TEST_CASE(飞行_开关生效_不受重力_可升降) {
+    GameSession session(Greybox());
+    const GameConfig cfg = session.Config();
+    session.SetPlayerPosition(Vec3(0.0f, 0.0f, -9.0f), 0.0f);
+
+    InputState fly;
+    fly.toggleFly = true;
+    session.Update(1.0f / 60.0f, fly);
+    CHECK(session.Character().flying);
+    CHECK(session.BuildSnapshot().flying);
+
+    // 松手 1 秒：飞行不受重力，高度保持不变
+    const float h0 = session.Character().position.y;
+    for (int i = 0; i < 60; ++i) session.Update(1.0f / 60.0f, InputState{});
+    CHECK_NEAR(session.Character().position.y, h0, 1e-4f);
+
+    // E 上升 1 秒
+    InputState up;
+    up.moveUp = 1.0f;
+    for (int i = 0; i < 60; ++i) session.Update(1.0f / 60.0f, up);
+    CHECK_NEAR(session.Character().position.y, h0 + cfg.flyVerticalSpeed * 1.0f, 0.05f);
+    // Q 下降
+    InputState down;
+    down.moveUp = -1.0f;
+    for (int i = 0; i < 30; ++i) session.Update(1.0f / 60.0f, down);
+    CHECK(session.Character().position.y < h0 + cfg.flyVerticalSpeed * 0.5f + 0.15f);
+
+    // 高度上限
+    for (int i = 0; i < 600; ++i) session.Update(1.0f / 60.0f, up);
+    CHECK(session.Character().position.y <= cfg.flyMaxHeight + 1e-3f);
+
+    // 关掉飞行：落回地面
+    InputState land;
+    land.toggleFly = true;
+    session.Update(1.0f / 60.0f, land);
+    CHECK(!session.Character().flying);
+    for (int i = 0; i < 600 && !session.Character().onGround; ++i) {
+        session.Update(1.0f / 60.0f, InputState{});
+    }
+    CHECK(session.Character().onGround);
+    CHECK_NEAR(session.Character().position.y, 0.0f, 1e-2f);
+    std::printf("    飞行：1 秒上升 %.2f m（配置 %.2f），封顶 %.1f m，关闭后落地 y=%.2f\n",
+                cfg.flyVerticalSpeed, cfg.flyVerticalSpeed, cfg.flyMaxHeight,
+                session.Character().position.y);
+}
+
+TEST_CASE(飞行开关关闭时按键无效) {
+    GameConfig cfg;
+    cfg.flyEnabled = false;
+    GameSession session(Greybox(), cfg);
+    InputState fly;
+    fly.toggleFly = true;
+    session.Update(1.0f / 60.0f, fly);
+    CHECK(!session.Character().flying);
+    std::printf("    flyEnabled=false：飞行开关被忽略\n");
+}
+
+TEST_CASE(相机_跟随枢轴升高且臂长与居中不变) {
+    GameSession session(Greybox());
+    const GameConfig cfg = session.Config();
+    session.SetAspectRatio(16.0f / 9.0f);
+    session.SetPlayerPosition(Vec3(0.0f, 0.0f, -9.0f), 0.0f);
+
+    const float baseFeet = session.Character().position.y;
+    const float baseCamY = session.Camera().position.y;
+    const float baseArm = session.BuildSnapshot().armLength;
+
+    // 起跳后逐帧检查：相机高度 = 枢轴高度 + 臂长 * sin(8°)，臂长不变，枢轴仍居中
+    InputState jump;
+    jump.jump = true;
+    session.Update(1.0f / 60.0f, jump);
+    float maxNdc = 0.0f;
+    float maxLift = 0.0f;
+    for (int i = 0; i < 40; ++i) {
+        session.Update(1.0f / 60.0f, InputState{});
+        const float feet = session.Character().position.y;
+        const float pivotY = feet + cfg.orbitPivotHeight;
+        const float expectCamY =
+            pivotY + session.BuildSnapshot().armLength * std::sin(-session.Camera().pitch);
+        CHECK_NEAR(session.Camera().position.y, expectCamY, 1e-3f);
+        CHECK_NEAR(session.BuildSnapshot().armLength, baseArm, 1e-3f);
+        const Vec2 ndc = session.PivotNdc();
+        maxNdc = std::max(maxNdc, std::max(std::fabs(ndc.x), std::fabs(ndc.y)));
+        maxLift = std::max(maxLift, session.Camera().position.y - baseCamY);
+    }
+    CHECK(maxNdc < 1e-5f);
+    CHECK(maxLift > 0.4f);   // 相机确实跟着升高
+    std::printf("    跳跃时相机最高抬起 %.2f m（脚底 %.2f → 枢轴同步），臂长恒 %.2f m，"
+                "NDC 最大 %.7f\n",
+                maxLift, baseFeet, baseArm, maxNdc);
+}
+
+TEST_CASE(相机_飞行时枢轴仍居中且跟到高处) {
+    GameSession session(Greybox());
+    const GameConfig cfg = session.Config();
+    session.SetAspectRatio(16.0f / 9.0f);
+    session.SetPlayerPosition(Vec3(0.0f, 0.0f, -9.0f), 0.0f);
+
+    InputState fly;
+    fly.toggleFly = true;
+    session.Update(1.0f / 60.0f, fly);
+    InputState up;
+    up.moveUp = 1.0f;
+    for (int i = 0; i < 120; ++i) session.Update(1.0f / 60.0f, up);
+
+    const float feet = session.Character().position.y;
+    CHECK(feet > 4.0f);
+    CHECK_NEAR(session.Camera().position.y,
+               feet + cfg.orbitPivotHeight +
+                   session.BuildSnapshot().armLength * std::sin(-session.Camera().pitch),
+               1e-3f);
+    CHECK(std::fabs(session.PivotNdc().x) < 1e-5f);
+    CHECK(std::fabs(session.PivotNdc().y) < 1e-5f);
+    std::printf("    飞到 y=%.2f m：相机 y=%.2f m，枢轴 NDC=(%.6f, %.6f)\n", feet,
+                session.Camera().position.y, session.PivotNdc().x, session.PivotNdc().y);
+}

@@ -20,12 +20,12 @@ namespace {
 
 const char* const kActionNames[kActionCount] = {
     "前进", "后退", "左移", "右移", "冲刺", "慢走", "进拍照", "快门", "重拍", "暂停", "上升",
-    "下降",
+    "下降", "跳跃", "飞行开关",
 };
 
 const char* const kActionIniKeys[kActionCount] = {
     "Forward", "Back", "Left", "Right", "Sprint", "Walk", "EnterAim", "Shutter", "Retake", "Pause",
-    "Rise", "Lower",
+    "Rise", "Lower", "Jump", "ToggleFly",
 };
 
 std::string Trim(const std::string& text) {
@@ -109,7 +109,8 @@ bool AppSettings::SetKey(EAction action, int virtualKey) {
 }
 
 void AppSettings::ResetToDefaults() {
-    keys = {{'W', 'S', 'A', 'D', vk::kShift, vk::kControl, 'F', vk::kSpace, 'R', 'P', 'E', 'Q'}};
+    keys = {{'W', 'S', 'A', 'D', vk::kShift, vk::kControl, 'F', vk::kSpace, 'R', 'P', 'E', 'Q',
+             'J', 'G'}};
     lookSensitivity = 0.0022f;
     invertLookY = false;
     armLength = 3.5f;   // 与 GameConfig::springArmLength 一致

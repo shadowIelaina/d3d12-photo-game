@@ -107,8 +107,30 @@ void GameSession::Update(float dt, const InputState& input) {
 }
 
 void GameSession::UpdateExplore(float dt, const InputState& input) {
-    // 轨道相机与自由相机都接受鼠标环绕 / 滚轮缩放；肩偏移与 Q/E 升降由
-    // ThirdPersonRig 在轨道模式下自行忽略（规格要求禁止肩部横移）。
+    // ---- 垂直：飞行开关 / 跳跃 / 重力（v0.3.8）----
+    const float groundY = controller_.GroundHeightAt(actor_.position, actor_.position.y, cfg_);
+    if (!cfg_.flyEnabled) actor_.flying = false;
+    if (input.toggleFly && cfg_.flyEnabled) {
+        actor_.flying = !actor_.flying;
+        actor_.verticalVelocity = 0.0f;  // 起降时清掉残余竖直速度，手感干净
+    }
+    if (actor_.flying) {
+        // 飞行：不受重力，E 上升 / Q 下降，限制在 [地面, flyMaxHeight]
+        actor_.position.y = Clamp(actor_.position.y + input.moveUp * cfg_.flyVerticalSpeed * dt,
+                                  groundY, cfg_.flyMaxHeight);
+        actor_.verticalVelocity = 0.0f;
+        actor_.onGround = (actor_.position.y <= groundY + 1e-3f);
+    } else {
+        if (input.jump && actor_.onGround) {
+            actor_.verticalVelocity = cfg_.jumpSpeed;
+            actor_.onGround = false;
+        }
+        if (!actor_.onGround) {
+            actor_.verticalVelocity += cfg_.gravity * dt;
+            actor_.position.y += actor_.verticalVelocity * dt;
+        }
+    }
+    const bool airborne = !actor_.onGround || actor_.flying;
 
     // 移动方向相对相机（弹簧臂的 yaw），不是相对角色朝向
     const float moveYaw = rig_.yaw;
@@ -128,12 +150,25 @@ void GameSession::UpdateExplore(float dt, const InputState& input) {
     const float rate = wantsMove ? cfg_.accel : cfg_.decel;
     actor_.velocity = MoveTowards(actor_.velocity, targetVelocity, rate * dt);
 
-    if (actor_.velocity.LengthSq() > 1e-6f) {
-        controller_.Move(actor_, actor_.velocity * dt, cfg_);
+    if (actor_.velocity.LengthSq() > 1e-6f || airborne) {
+        const Vec3 step(actor_.velocity.x * dt, 0.0f, actor_.velocity.z * dt);
+        // 空中/飞行只解 XZ 穿墙，不把角色吸回地面
+        if (airborne) controller_.MoveFree(actor_, step, cfg_);
+        else controller_.Move(actor_, step, cfg_);
         // 朝向跟随实际移动方向平滑转身
         const float targetYaw = YawFromDirection(actor_.velocity);
         const float delta = WrapAngle(targetYaw - actor_.yaw);
         actor_.yaw = WrapAngle(actor_.yaw + delta * ExpSmoothFactor(cfg_.turnSmooth, dt));
+    }
+
+    // 落地：掉到地面/台面上就停住（飞行时不落地）
+    if (!actor_.flying) {
+        const float landY = controller_.GroundHeightAt(actor_.position, actor_.position.y, cfg_);
+        if (actor_.position.y <= landY) {
+            actor_.position.y = landY;
+            actor_.verticalVelocity = 0.0f;
+            actor_.onGround = true;
+        }
     }
 
     rig_.Update(actor_, input, dt, cfg_);
@@ -248,6 +283,10 @@ void GameSession::SetPlayerPosition(const Vec3& position, float yaw) {
     actor_.position = position;
     actor_.position.y = 0.0f;
     actor_.yaw = yaw;
+    // 传送：清掉跳跃/飞行残留状态，避免下一次落地判定错乱
+    actor_.verticalVelocity = 0.0f;
+    actor_.onGround = true;
+    actor_.flying = false;
     rig_.SnapTo(actor_.position, actor_.yaw, cfg_);
     SyncCameraFromRig();
 }
@@ -301,6 +340,8 @@ SessionSnapshot GameSession::BuildSnapshot() const {
     snap.hasResult = hasResult_ && snap.state == EGameState::Result;
     snap.result = result_;
     // v0.3.6：居中调试（F3）数据 + 渲染使用的近远裁面
+    snap.flying = actor_.flying;
+    snap.feetHeight = actor_.position.y;
     snap.showCenterDebug = centerDebug_;
     snap.pivotNdc = (snap.state == EGameState::Explore) ? PivotNdc() : Vec2(0.0f, 0.0f);
     snap.nearZ = cfg_.cameraNearPlane;
@@ -308,9 +349,15 @@ SessionSnapshot GameSession::BuildSnapshot() const {
 
     switch (snap.state) {
         case EGameState::Explore:
-            snap.hint = snap.inZone
-                            ? "轨道相机：右键环绕 · 滚轮 0.8-5 m · 枢轴恒居中 · 按 F 进入拍照"
-                            : "轨道相机：右键环绕 · 滚轮 0.8-5 m · 走到地面光圈中央按 F";
+            if (snap.inZone) {
+                snap.hint = actor_.flying
+                                ? "飞行中：E 上升 / Q 下降 · G 落地 · 已就位，按 F 进入拍照"
+                                : "轨道相机：右键环绕 · 滚轮 0.8-5 m · 已就位，按 F 进入拍照";
+            } else {
+                snap.hint = actor_.flying
+                                ? "飞行中：E 上升 / Q 下降 · G 落地 · WASD 平飞"
+                                : "轨道相机：右键环绕 · 滚轮 0.8-5 m · J 跳跃 / G 飞行 · 走到光圈中央按 F";
+            }
             break;
         case EGameState::Aim:
             snap.hint = "鼠标取景 · WASD 微调（0.8 m/s，6 米内）· 滚轮变焦 20°-100° · 空格快门 · Esc 返回";

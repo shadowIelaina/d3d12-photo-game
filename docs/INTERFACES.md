@@ -149,6 +149,7 @@
 | `state` | 当前状态 |
 | `pivotNdc` / `showCenterDebug` | `F3` 居中调试用的枢轴 NDC 与开关状态 |
 | `nearZ` / `farZ` | 渲染投影使用的近远裁面（来自 `GameConfig`） |
+| `flying` / `feetHeight` | v0.3.8：是否飞行、脚底世界高度（HUD 显示） |
 | `camera` | 位置/偏航/俯仰/FOV |
 | `actorPosition`, `actorYaw` | 角色姿态（用于渲染模型） |
 | `inZone`, `canEnterPhoto` | 光圈判定与 F 提示 |
