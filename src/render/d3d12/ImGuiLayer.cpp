@@ -151,13 +151,13 @@ void ImGuiLayer::NewFrame() {
 }
 
 void ImGuiLayer::Draw(GameSession& session, const SessionSnapshot& snapshot, GfxDevice& gfx,
-                      AppSettings& settings) {
+                      AppSettings& settings, RenderToggles& toggles, const RenderStats& stats) {
     if (ImGui::IsKeyPressed(ImGuiKey_F1, false)) {
         showSettings_ = !showSettings_;
         pendingRebind_ = -1;
     }
     DrawHud(session, snapshot);
-    if (showSettings_) DrawSettingsWindow(session, settings);
+    if (showSettings_) DrawSettingsWindow(session, settings, toggles, stats);
     DrawOverlay(snapshot);
 
     ImGui::Render();
@@ -341,7 +341,8 @@ void ImGuiLayer::DrawHud(GameSession& session, const SessionSnapshot& snapshot) 
     ImGui::End();
 }
 
-void ImGuiLayer::DrawSettingsWindow(GameSession& session, AppSettings& settings) {
+void ImGuiLayer::DrawSettingsWindow(GameSession& session, AppSettings& settings,
+                                    RenderToggles& toggles, const RenderStats& stats) {
     ImGui::SetNextWindowSize(ImVec2(430.0f, 520.0f), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(u8"设置 · 按键与视角", &showSettings_)) {
         ImGui::End();
@@ -386,6 +387,24 @@ void ImGuiLayer::DrawSettingsWindow(GameSession& session, AppSettings& settings)
         ImGui::TextDisabled(u8"俯仰范围 -60°..70°，FOV 20°..100°");
         session.SetArmLength(settings.armLength);
         session.SetShoulderOffset(settings.shoulderOffset);
+    }
+
+    if (ImGui::CollapsingHeader(u8"渲染管线（答辩可逐层拆）")) {
+        ImGui::Checkbox(u8"IBL（环境光 + 高光反射）", &toggles.ibl);
+        ImGui::Checkbox(u8"阴影（2048² PCF 3×3）", &toggles.shadow);
+        ImGui::Checkbox(u8"Bloom（5 级降采样 + 帐篷上采样）", &toggles.bloom);
+        ImGui::Checkbox(u8"FXAA", &toggles.fxaa);
+        ImGui::Separator();
+        ImGui::TextDisabled(u8"draw call %u｜三角形 %u｜模型 %u｜材质 %u", stats.drawCalls,
+                            stats.triangles, stats.models, stats.materials);
+        ImGui::TextDisabled(u8"贴图 %.1f MB｜网格 %.1f MB｜显存估算 %.1f MB",
+                            static_cast<double>(stats.textureBytes) / (1024.0 * 1024.0),
+                            static_cast<double>(stats.meshBytes) / (1024.0 * 1024.0),
+                            static_cast<double>(stats.estimatedVramBytes) / (1024.0 * 1024.0));
+        ImGui::TextDisabled(u8"IBL 来源：%s", stats.iblProcedural ? u8"程序化夜空" : u8"HDRI");
+        if (stats.greyboxFallback) {
+            ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), u8"道具资产缺失，已回退灰盒方块");
+        }
     }
 
     if (ImGui::Button(u8"恢复默认设置", ImVec2(-1.0f, 28.0f))) {

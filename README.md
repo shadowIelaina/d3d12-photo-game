@@ -3,8 +3,9 @@
 
 # 提灯者 · 摄影灰盒垂直切片
 
-> 四人小组期末项目「拍照游戏」的第一版技术底座（v0.2.0）。
-> 目标是先跑通一条完整链路：**进场景 → 走到定点机位 → 进入拍照 → 出分 → 重拍**，
+> 四人小组期末项目「拍照游戏」的 v0.3.0：玩法闭环 + **PBR/IBL/阴影/Bloom/ACES/FXAA 渲染管线**
+> + 离线烘焙的 glTF 资产。目标是先跑通一条完整链路：
+> **进场景 → 走到定点机位 → 进入拍照 → 出分 → 重拍**，
 > 后续四位场景作者在同一套 `SceneDefinition` / `GameSession` 框架上各自扩展场景。
 
 ---
@@ -13,15 +14,20 @@
 
 | 部分 | 状态 | 说明 |
 |---|---|---|
-| 纯玩法逻辑（状态机、6 米限制、八步判定、评分、碰撞、程序化模型） | **已在 Linux 用 g++ 14.2 编译并运行测试** | 52 个用例 / 741 条断言全部通过，输出见 [TEST_OUTPUT.txt](docs/TEST_OUTPUT.txt) |
-| D3D12 渲染层（设备/交换链/深度/PSO/Fence/resize） | **仅做静态语法检查** | 用最小模拟 SDK 头通过 `g++ -fsyntax-only`，见 [STATIC_CHECK.txt](docs/STATIC_CHECK.txt) |
-| Windows + VS2022 实机编译 / 运行 | **部分验证**：v0.1.5 起能编译；运行期问题待查 | 当前环境是 Linux，无法运行 D3D12 |
-| Windows 编译闸门 | **已加入** `.github/workflows/windows-build.yml`（push 触发，真实 MSVC 编译 + 跑逻辑测试） | 见 3.3 |
-| 运行期诊断 | **已有**：`build\Release\lantern.log` + 退出码 + 失败弹窗 | 窗口闪退时按第 4 节排查 |
+| 纯玩法逻辑（状态机、6 米限制、八步判定、评分、碰撞、程序化模型、场景渲染数据） | **已在 Linux 用 g++ 14.2 编译并运行测试** | 57 个用例 / 812 条断言全部通过，输出见 [TEST_OUTPUT.txt](docs/TEST_OUTPUT.txt) |
+| P0 渲染地基（CBV b0 + 根常量 b1 + 后处理 b2、PBR、IBL、阴影、Bloom/ACES/FXAA） | **代码完成，仅通过模拟 SDK 语法 + 常量对齐检查** | 14 个渲染/入口文件通过 `g++ -fsyntax-only`，见 [STATIC_CHECK.txt](docs/STATIC_CHECK.txt) |
+| P1 资产管线（离线烘焙 cgltf → .lmesh/.lmat/.dds，6 个道具 + 3 套材质接入） | **工具在本机实际跑通**，产物做格式与预算校验 | `tools/verify_assets.py` 通过：140k 三角形、21 draw call、显存估算 115.8 MB |
+| P2 程序化提灯者升级（造型 + 发光呼吸 + 光环自转，仍为零骨骼） | **已完成并由测试覆盖** | 4 个零件、名字与摆幅权重不变，只改造型参数与渲染侧脉动 |
+| Windows + VS2022 实机编译 / 运行 | **没做**：当前环境是 Linux，无法运行 D3D12 | 新增的渲染代码从未在 Windows 上编译过，见下文「实机验证边界」 |
+| 运行期诊断 | **保留**：`lantern.log` + 退出码 + 失败弹窗 + `lantern.dmp` | 窗口闪退时按第 4 节排查 |
 
-**没有在 Windows 上编译或运行过 D3D12 部分，本文不会声称它已运行。**
-渲染代码按 D3D12 常规流程编写并做了类型级静态检查，但仍可能存在真实 SDK 差异、
-着色器编译错误或运行期问题，需要第一位在 Windows 上打开工程的同学按第 5 节验证。
+**实机验证边界（如实写）**：
+- 本机是 Linux，**没有任何一块 GPU 跑过新管线**；PBR 着色、IBL 卷积、阴影 bias、
+  Bloom 阈值、FXAA 边缘判断都只做过"能不能编译成合法 HLSL/PSO/屏障"的静态推演。
+- 静态检查证明了：根签名参数类型与寄存器 100% 对齐规格、常量布局 C++/HLSL 双向一致、
+  描述符索引不越界、pass 顺序与规格一致；**证明不了**画面正确、帧率达标、显存占用如估算。
+- 1080p 60 fps 是**设计目标**（预算见 3.5 节），不是实测结论；显存 115.8 MB 是
+  CPU 侧口径的估算值（贴图 + 网格 + 离屏目标 + 后台缓冲），不是 `GetVideoMemoryInfo` 读数。
 
 ---
 
@@ -62,9 +68,13 @@
 
 ```text
 lantern-photographer/
-├─ CMakeLists.txt              # Windows D3D12 目标 + 跨平台逻辑测试目标
+├─ CMakeLists.txt              # Windows D3D12 目标 + 跨平台逻辑测试目标 + 烘焙工具目标（可选）
 ├─ 启动游戏.bat                # 双击：检测 VS2022/CMake → 首次构建 → 启动 exe
 ├─ README.md
+├─ assets/                     # 离线烘焙产物（随包分发，运行时从 exe 同级读取）
+│  ├─ models/<道具>/            # .lmesh（顶点/索引）+ .lmat（材质）+ textures/*.dds
+│  ├─ materials/materials.lmat # 地台/方柱/石块用的 3 套 PBR 材质
+│  └─ env/moonless_golf_1k.hdr # IBL 的 HDRI（缺失时自动退程序化夜空）
 ├─ docs/
 │  ├─ ARCHITECTURE.md          # 技术选型、架构决策、风险与上线方案
 │  ├─ INTERFACES.md            # 给场景作者/全栈工程师的接口约定
@@ -72,11 +82,11 @@ lantern-photographer/
 │  └─ STATIC_CHECK.txt         # D3D12 静态检查实际输出
 ├─ src/
 │  ├─ core/                    # 纯逻辑，无任何平台头文件
-│  │  ├─ LanternMath.h         # 行主序 + 行向量数学库（Vec3/Mat4/AABB）
+│  │  ├─ LanternMath.h         # 行主序 + 行向量数学库（Vec3/Mat4/AABB/CameraState）
 │  │  ├─ GameConfig.h          # 所有手感/判定参数集中表
 │  │  ├─ AppSettings.h/.cpp    # 键位/灵敏度 ini 序列化（v0.2.0）
-│  │  ├─ SceneTypes.h          # 场景与地标数据结构
-│  │  ├─ SceneLibrary.cpp      # 内置灰盒场景注册表
+│  │  ├─ SceneTypes.h          # 场景/地标/道具实例数据结构（v0.3.0 扩展）
+│  │  ├─ SceneLibrary.cpp      # 内置灰盒场景注册表（含 7 个道具实例）
 │  │  ├─ MeshBuilder.h/.cpp    # 球体/倒锥/环/飘带 + 灰盒方块
 │  │  ├─ PhotoTypes.h          # 状态、输入、判定、HUD 快照类型
 │  │  ├─ StateMachine.h/.cpp   # Explore/Aim/Shot/Result/Pause 转移表
@@ -85,20 +95,41 @@ lantern-photographer/
 │  │  ├─ CameraRig.h/.cpp      # 第三人称弹簧臂
 │  │  └─ GameSession.h/.cpp    # 玩法总装（渲染无关的门面）
 │  ├─ render/
-│  │  ├─ d3d12/                # 设备/交换链/PSO/网格/ImGui 层
+│  │  ├─ d3d12/                # v0.3.0 渲染层
+│  │  │  ├─ D3D12Common.h      # 常量布局/描述符堆规划/材质标志位（规格常量唯一真源）
+│  │  │  ├─ LanternRenderMath.h# 正交投影 + 阴影偏置矩阵
+│  │  │  ├─ GfxDevice.h/.cpp   # 设备/交换链/HDR/LDR/Bloom/阴影图/CB 环/Fence/resize
+│  │  │  ├─ Pipeline.h/.cpp    # RS_Scene / RS_Post / RS_Ibl + 9 图形 PSO + 5 计算 PSO
+│  │  │  ├─ GpuMesh.h/.cpp     # PbrVertex(68B) + DEFAULT 堆 + 一次性 staging 上传
+│  │  │  ├─ TextureLoader.h/.cpp # DDS(DX10 头) + Radiance HDR 解码
+│  │  │  ├─ Material.h/.cpp    # 每材质 4 连描述符块
+│  │  │  ├─ SceneAssets.h/.cpp # .lmesh/.lmat 读取 + 材质库
+│  │  │  ├─ Ibl.h/.cpp         # 等距柱状→cube、GGX 预过滤、irradiance
+│  │  │  ├─ ShadowMap.h/.cpp   # 2048² 正交阴影 + 状态切换
+│  │  │  ├─ PostProcess.h/.cpp # Bloom 下/上采样、ACES、FXAA
+│  │  │  ├─ Renderer.h/.cpp    # pass 编排 + 绘制列表 + 场景资产接线
+│  │  │  ├─ ImGuiLayer.h/.cpp  # HUD、取景辅助、设置面板、渲染调试面板
 │  │  │  ├─ Log.h/.cpp         # lantern.log 诊断日志 + 错误弹窗
 │  │  │  └─ CrashDump.h/.cpp   # minidump + dbghelp 调用栈符号化
-│  │  └─ shaders/Scene.hlsl    # 灰盒与角色共用着色器（顶点摆动）
-│  └─ app/                     # Win32 入口、消息循环、输入
+│  │  └─ shaders/
+│  │     ├─ Common.hlsli       # 帧/物体常量 + PBR/GGX/摆动工具函数
+│  │     ├─ Pbr.hlsl           # 天空 + 不透明 + 透明 + 3×3 PCF 阴影
+│  │     ├─ Shadow.hlsl        # 深度 pass（无 PS）
+│  │     ├─ Post.hlsl          # Bloom / ACES / FXAA
+│  │     └─ Ibl.hlsl           # 5 个 compute kernel
+│  └─ app/                     # Win32 入口、消息循环、输入、命令行开关
 ├─ tests/                      # 纯逻辑测试（Linux 可直接跑）
-├─ .github/workflows/windows-build.yml  # Windows CI 编译闸门
+├─ .github/workflows/windows-build.yml  # Linux 静态检查/测试/资产 + Windows 编译闸门
 ├─ tools/
 │  ├─ run_tests.sh             # 一键构建 + 运行测试
-│  ├─ static_check.sh          # 模拟 SDK 语法检查 + 规则检查 + bat 结构检查
+│  ├─ static_check.sh          # 模拟 SDK 语法检查 + 常量对齐 + 规则检查 + bat 结构检查
+│  ├─ verify_assets.py         # 资产自洽校验（.lmesh/.lmat/.dds + 预算）
+│  ├─ bake_assets.sh           # 离线烘焙驱动（glTF/贴图 → .lmesh/.lmat/.dds）
+│  ├─ asset_bake/              # 烘焙工具源码（cgltf/stb_image 只在这里，exe 不依赖）
 │  ├─ msg/                     # 启动脚本的中文提示（UTF-8 文本，由 type 输出）
 │  └─ sdk_mock/                # 仅用于语法检查的假 SDK 头
 ├─ third_party/imgui/          # Dear ImGui 1.91.9b（含 DX12/Win32 后端）
-└─ build/linux-tests/          # Linux 测试构建产物（打包时排除）
+└─ build/                      # 构建产物（打包时排除）
 ```
 
 ---
@@ -123,7 +154,9 @@ Debug 构建会尝试启用 D3D12 调试层（需要安装「图形工具」可�
 说明：
 
 - HLSL 在运行时用 `D3DCompileFromFile` 编译，`shaders/` 会由 CMake 复制到 exe 同级；
-  因此**必须在 exe 所在目录运行**，或自行保证 `shaders/Scene.hlsl` 可被找到。
+  因此**必须在 exe 所在目录运行**，或自行保证 `shaders/`（`Common.hlsli` / `Pbr.hlsl` /
+  `Shadow.hlsl` / `Post.hlsl` / `Ibl.hlsl`）可被找到。`Pbr.hlsl`、`Post.hlsl`、`Ibl.hlsl`
+  都 `#include "Common.hlsli"`，**五个文件缺一不可**。
 - `d3dcompiler_47.dll` 是 Windows 10/11 系统组件，通常无需额外部署。
 - 源码是 UTF-8（含中文注释与 HUD 文本），CMake 已为 MSVC 打开 `/utf-8`。
 
@@ -251,6 +284,14 @@ cmake --build build/linux-tests
 
 退出码 0 表示全部通过。
 
+离线资产校验（不启动 D3D12，只校验烘焙产物是否自洽）：
+
+```bash
+python3 tools/verify_assets.py
+# 输出：每个模型的 part/三角形/字节、贴图总字节、显存估算、draw call 估算
+# 退出码 0 全过；1 有硬错误；2 仅有警告
+```
+
 ---
 
 ### 3.3 Windows CI 编译闸门（GitHub Actions）
@@ -268,10 +309,13 @@ cmake --build build/linux-tests
   `cmake --build build --config Release --parallel`（构建全部目标）→
   自动查找 `lantern_logic_tests.exe`（VS 生成器下在 `build\Release\`）并运行，
   **非零退出码直接让 CI 变红**；
-- 构建后还会确认 `build\Release\LanternPhotographer.exe` 与
-  `shaders\Scene.hlsl` 存在（防止 POST_BUILD 复制失效）；
+- 构建后还会确认 `build\Release\LanternPhotographer.exe`、`shaders\` 下 5 个着色器
+  （`Common.hlsli` / `Pbr.hlsl` / `Shadow.hlsl` / `Post.hlsl` / `Ibl.hlsl`）与
+  `assets\materials\materials.lmat` 都存在（防止 POST_BUILD 复制失效）；
 - `configure.log`、`build.log`、`test_output.txt` 以 artifact
   `windows-build-logs` 上传（`if: always()`），失败时先看这个 artifact；
+- 另有 `ubuntu-latest` 上的 `static-and-tests` 作业：静态检查 → CMake 逻辑测试 →
+  `tools/verify_assets.py` 资产校验，三者任一失败都会让 CI 变红；
 - 工程若在仓库子目录，工作流会自动向下找 `CMakeLists.txt` 并切到该目录。
 
 本地等价命令（第 3.1 节已经列过）：
@@ -307,6 +351,62 @@ cmake --build build --config Release --parallel
 **手柄（XInput）未做**：时间不够，v0.2.0 只保证键鼠可演示；
 `InputState` 已经是纯数值结构，后续接 XInput 只需在 `Win32App::UpdateSessionInput`
 里把摇杆量填进 `moveForward/moveRight/lookYaw`，玩法层不用改。
+
+### 3.5 v0.3.0 渲染管线（P0）
+
+严格按 `render-spec/02-render-spec.md` 实现，常量与描述符索引唯一真源是
+[src/render/d3d12/D3D12Common.h](src/render/d3d12/D3D12Common.h)：
+
+| 项 | 值 / 行为 |
+|---|---|
+| 帧常量 b0 | **CBV**，`FrameConstants` = 304 B（76 float）：viewProj / shadowViewProj / 相机基与 `tanHalfFov` / 光方向强度 / 光照色与阴影强度 / 天空色与雾密度 / IBL 与环境 / 屏幕参数 / 阴影参数 / 雾参数 |
+| 物体常量 b1 | 根常量 24 DWORD = 96 B（world / baseColor+alpha / metallic+roughness+emissive+flags） |
+| 后处理 b2 | 独立根签名 `RS_Post` 的根常量 b0 = 12 DWORD = 48 B（规格把"后处理 b2"落成独立根签名，避免和场景签名混用） |
+| 根签名 | `RS_Scene`：CBV b0 + 根常量 b1 + 材质表 t0..t3 + 全局表 t4..t7 + 静态采样器 s0 各向异性 Wrap / s1 线性 Clamp / s2 比较 Clamp；`RS_Post`：根常量 + t0..t3 + 线性 Clamp；`RS_Ibl`：根常量 + UAV u0 + SRV t0 |
+| 描述符堆 | SRV 512（0..15 ImGui 字体、16..19 默认材质、20..271 材质块每块 4 连、272..279 全局、280..287 目标、296..310 IBL UAV、320..343 后处理输入块）；RTV 16；DSV 2 |
+| 顶点格式 | `PbrVertex` 68 B：position / normal / tangent(+手性) / uv / color / sway |
+| 材质 | metallic-roughness：baseColor(sRGB) + normal + ORM(R=AO,G=rough,B=metal) + emissive；双面/透明由 PSO + flags 决定；压缩格式见 3.6 的差异清单（当前 BC1/BC4，非规格的 BC7） |
+| IBL | HDRI（`assets/env/*.hdr`）→ 等距柱状 → envCube 128² → GGX 预过滤 7 级 + irradiance 32²，全部 compute 在 Init 期一次提交；无 HDRI 时用程序化夜空 kernel（规格 7.5） |
+| 阴影 | 2048² D32，正交 36×36 m，深度偏置 + 斜率偏置，3×3 PCF（`SampleCmpLevelZero`） |
+| 后处理 | HDR(R16G16B16A16_FLOAT) → Bloom 13-tap 下采样 5 级 → 9-tap 帐篷上采样（加法混合）→ ACES(Hill 拟合) → gamma 2.2 + 抖动 → LDR → FXAA 3.11 → 后台缓冲 → ImGui |
+| pass 顺序 | Shadow → Sky → Opaque → Transparent → BloomDown×5 → BloomUp×4 → Tonemap → FXAA → ImGui |
+| 调试开关 | `--no-ibl / --no-shadow / --no-bloom / --no-fxaa`，设置面板（F1）里也能实时勾选，HUD 显示 draw call / 三角形 / 材质 / 显存估算 |
+
+相机、移动、判定、状态机、`--no-imgui`、崩溃转储全部保持 v0.2.0 行为不变
+（回归测试 57 用例 812 断言全过）。
+
+### 3.6 P1 资产烘焙与「与规格的差异」清单
+
+烘焙流程（本机已实际跑通，产物随包）：
+
+```bash
+# 1. 编译工具（cgltf + stb_image 只进工具，游戏 exe 不新增任何依赖）
+g++ -std=c++17 -O2 -o tools/asset_bake/build/asset_bake tools/asset_bake/main.cpp
+# 或：cmake -S . -B build -DLANTERN_BUILD_BAKE_TOOL=ON && cmake --build build
+
+# 2. 烘焙 6 个道具 + 3 套材质 + HDRI → assets/
+tools/bake_assets.sh /home/trae/assets/d3d12-photo-game
+
+# 3. 校验（格式自洽 + 预算）
+python3 tools/verify_assets.py
+```
+
+烘焙做了什么：glTF 解析（cgltf）→ 节点世界矩阵烘进顶点 → **Z 取反 + 三角形环绕反转**
+（glTF 右手系 → D3D 左手系）→ 缺切线时用 Lengyel 方法生成 → 合并成单个顶点/索引缓冲 →
+贴图解码（stb_image）→ 2×2 box filter 生成完整 mip 链 → BC 编码 → 写 DX10 头 DDS；
+同时输出 `.lmesh`（48 B 头 + 104 B/part 描述 + PbrVertex×N + uint32×M）与
+`.lmat`（键值对纯文本，可手改）。
+
+**与规格不一致的地方（都是主动取舍，不是遗漏）**：
+
+| 规格要求 | 实际做法 | 原因 |
+|---|---|---|
+| baseColor/ORM 用 **BC7** | 用 **BC1**（有 texconv 时可直接换回 BC7，游戏端零改动） | 构建机是 Linux，没有 `texconv.exe`；工具内置了 BC1/BC4 基线编码器保证"离线压缩 + mip 链"这条链路真的成立。BC1 的 B 通道只有 5 位，ORM 的 metallic 精度会下降，已在工具输出里明确标注 |
+| envCube 生成 7 级 mip（S5） | 只生成 mip0 | 天空背景与预过滤都只采样 mip0，省掉一整类"逐 mip 子资源 UAV/SRV 屏障"，风险与显存都更低；`CSDownsample` kernel 保留备用 |
+| `.lmat` 建议 JSON | 键值对纯文本 | 规格允许"纯文本或 JSON"，纯文本不需要引入 JSON 解析器，手改更省事 |
+| 材质自发光是 `float3` | 运行时只有标量强度（`material.z`）+ 贴图 | `ObjectConstants` 只有 4 个 DWORD 的材质位；无贴图时按 albedo 着色，灯火/灯笼的暖色靠 albedo + 强度表达 |
+| 接 4-6 个道具 | 接了 **6 个**：large_iron_gate / street_lamp_01 / tree_stump_01 ×2 / dead_quiver_trunk / stone_fire_pit / wooden_lantern_01 | 7 个实例、21 draw call（含地标合并、光圈、角色 4 件） |
+| 材质 2-3 套 | 3 套：PavingStones070 / Wood051 / Rock030 | 地台、方柱、台阶各一套 |
 
 ## 4. 出问题先看 lantern.log 与退出码
 
@@ -422,7 +522,7 @@ C++ 异常、以及访问冲突这类 SEH 崩溃，也都会先写日志再弹�
 Linux（Debian 13，g++ 14.2.0）实际运行：
 
 ```text
-用例：52 通过 / 0 失败；断言：741 条，失败 0 条
+用例：57 通过 / 0 失败；断言：812 条，失败 0 条
 ```
 
 覆盖内容：
@@ -446,7 +546,12 @@ Linux（Debian 13，g++ 14.2.0）实际运行：
 - **v0.2.0 设置**：12 个动作重绑定、非法键码拒绝、ini 往返一致、
   越界值钳制（灵敏度 0.02 / 肩偏移 −1.0 / 臂长 6.0）、坏行忽略。
 - **碰撞与模型**：胶囊撞墙停在 `x = 2.0 - 0.35 = 1.650`，擦边可滑过；
-  角色模型 4 个零件、1388 顶点、2388 三角形，飘带摆幅权重 1.0，身体 0.1。
+  角色模型 4 个零件，飘带摆幅权重 1.0，身体 0.1。
+- **v0.3.0 场景渲染数据**：环境贴图路径、曝光/IBL/阴影/雾参数范围合法；
+  7 个道具实例都在 14×14 平台内且有 1 个以上自发光；6 个地标的"可见方块"
+  交给道具后碰撞盒/遮挡盒仍在，定点机位中心与四邻域不被任何碰撞盒覆盖；
+  快照速度比例静止 0.00 / 步行 0.58 / 冲刺 1.00。新增用例见
+  [tests/test_scene_data.cpp](tests/test_scene_data.cpp)。
 
 完整输出见 [docs/TEST_OUTPUT.txt](docs/TEST_OUTPUT.txt)。
 
@@ -458,15 +563,22 @@ Linux（Debian 13，g++ 14.2.0）实际运行：
 
 实际结果（详见 [docs/STATIC_CHECK.txt](docs/STATIC_CHECK.txt)）：
 
-- `GfxDevice.cpp`、`Pipeline.cpp`、`GpuMesh.cpp`、`Renderer.cpp`、`ImGuiLayer.cpp`
-  在 `-D_WIN32` + 模拟 SDK 头下通过 `g++ -fsyntax-only`；
-- 46 个源码文件通过 UTF-8、include 存在性、花括号平衡、无 TODO 检查；
-- 交换链、深度缓冲、描述符堆、根签名、PSO、Fence、resize 关键词齐备；
-- 八步判定顺序正确；
-- HLSL 与 C++ 常量数量一致（FrameCB = 36 个 float，ObjectCB = 24 个 float）。
+- 13 个渲染文件 + `src/app/main.cpp` 在 `-D_WIN32` + 模拟 SDK 头下通过
+  `g++ -fsyntax-only`（新增 `TextureLoader/Material/SceneAssets/Ibl/ShadowMap/PostProcess`）；
+- 74 个源码文件通过 UTF-8、include 存在性、花括号平衡、无 TODO 检查；
+- 交换链、深度缓冲、描述符堆、根签名、图形/计算 PSO、Fence、resize、
+  CBV 根参数、描述符表、比较采样器、`CopyTextureRegion`、cube SRV 关键词齐备；
+- 描述符堆与常量布局逐条对齐规格（SRV 512 / 材质 4 连块 / 304 B 帧常量）；
+- 5 个着色器文件与入口点齐全，pass 顺序为 阴影 → 主 pass → 后处理；
+- HLSL 与 C++ 常量一致（FrameCB = 76 float = 304 B，ObjectCB = 24 DWORD，
+  PostCB = 12 DWORD）；
+- `cgltf` 只出现在 `tools/asset_bake/`，游戏源码里搜不到；
+- 资产齐备：6 个模型 + 材质库 + HDRI。
 
 **该检查不能替代 Windows 实机编译**：`Win32App.cpp`、ImGui 的 DX12/Win32 后端、
-真实 SDK 的枚举/宏差异、HLSL 编译与 GPU 运行行为都未覆盖。
+真实 SDK 的枚举/宏差异、HLSL 真实编译与 GPU 运行行为都未覆盖。
+`Win32App.cpp` 因为用了 `std::ifstream(std::wstring)`（MSVC 支持、libstdc++ 不支持）
+无法在 Linux 上做语法检查，这一条始终是"未验证"。
 
 ---
 
@@ -527,8 +639,15 @@ Explore/Aim/Result --P--> Pause --P--> 回到挂起前的状态
 - **新增场景**：只改 `src/core/SceneLibrary.cpp`，按 `SceneDefinition` 填数据并注册；
   不要改判定/状态机。字段说明见 [docs/INTERFACES.md](docs/INTERFACES.md)。
 - **调手感/难度**：只改 `src/core/GameConfig.h`，所有阈值都在这里。
-- **改渲染**：只读 `SessionSnapshot`，不要反向改玩法状态；HLSL 常量布局在
-  `D3D12Common.h` 与 `Scene.hlsl` 两侧必须同步。
+- **改渲染**：只读 `SessionSnapshot`，不要反向改玩法状态。
+  **常量布局的唯一真源是 `src/render/d3d12/D3D12Common.h`**，
+  `src/render/shaders/Common.hlsli` 里的 `FrameCB` / `ObjectCB` 必须与之逐字节对齐
+  （当前 `FrameConstants` = 304 B / 76 float，`ObjectConstants` = 96 B / 24 DWORD，
+  `PostConstants` = 48 B / 12 DWORD）。改任何一边都要同步另一边，
+  并让 `static_assert` / `static_check.sh` 的常量 token 检查继续通过。
+- **改 pass 顺序**：`Shadow → Sky → Opaque → Transparent → BloomDown×5 → BloomUp×4 →
+  Tonemap(ACES+gamma2.2+dither) → FXAA → 后台缓冲 → ImGui` 是 `Renderer.cpp` 里的固定编排，
+  `static_check.sh` 会检查这一串关键顺序，别打乱。
 - **改接口/数据结构**：必须同步更新 `tests/` 和 `docs/INTERFACES.md`，并通知全栈工程师。
 
 ---
@@ -537,20 +656,26 @@ Explore/Aim/Result --P--> Pause --P--> 回到挂起前的状态
 
 | 风险 | 现状 | 后续方案 |
 |---|---|---|
-| 未在 Windows 编译运行 | 仅静态检查；v0.1.4 修 `Math.h` 重名，v0.1.5 修 `D3DCompileFromFile` 宽窄字符串 | 第一位有 Windows 环境的同学先跑第 3.1 节，优先检查着色器编译与字体加载 |
+| **新渲染管线未在 Windows 实机验证** | Linux 无 D3D12：14 个渲染/入口文件只通过模拟 SDK 的 `-fsyntax-only`，从未真机编译过 | 第一位有 Windows 环境的同学先跑 3.1 节；重点看 5 个着色器的 `D3DCompile` 报错、根签名/描述符堆创建、`CreateComputePSO` |
+| **画面正确性未知** | 常量偏移、描述符索引、pass 顺序已由静态检查卡住，但阴影 bias、IBL 亮度、Bloom 阈值、FXAA 边缘都没有肉眼校过 | 先跑 `--no-ibl --no-shadow --no-bloom --no-fxaa` 逐个打开，用 ImGui 渲染面板对照 3.5 节的 pass 清单定位 |
+| **60 fps / 显存 300 MB 是设计目标而非实测** | 115.8 MB 是 CPU 侧估算（贴图+网格+离屏目标+后台缓冲），不含驱动额外开销 | 接 `IDXGIAdapter3::QueryVideoMemoryInfo` 取真实读数；上真机后用 PIX / GPUView 看各 pass 耗时 |
 | 启动游戏.bat 未实机验证 | 中文已移出 bat，bat 为纯 ASCII；结构检查通过，但 Linux 无法执行 cmd | Windows 同学双击确认错误提示与构建流程 |
+| **`Win32App.cpp` 无法静态检查** | 它用了 MSVC 专有的 `std::ifstream(std::wstring)` 重载，Linux 的 libstdc++ 没有，`g++ -fsyntax-only` 必然失败 | 只靠 Windows CI 的编译闸门兜底；这文件是唯一没被静态检查覆盖的源文件 |
+| **贴图压缩降级 BC7 → BC1/BC4** | 烘焙机在 Linux 上没有 `texconv.exe`，用工具内置的 BC1（颜色/法线 XY）与 BC4（ORM 单通道）编码器 | Windows 侧装了 DirectXTex 后，把 `asset_bake` 的 `dds-color`/`dds-normal`/`dds-orm` 换成 `texconv -f BC7_UNORM(_SRGB)` 即可，游戏端读 DDS 的代码不用改 |
+| **envCube 只生成 mip0** | 规格里的 S5（cube mip 链）被跳过，`Ibl.cpp` 保留 `CSDownsample` kernel 但没派发 | 补一条逐子资源屏障 + 5 次 downsample dispatch；风险点是 D3D12 对 cube 单 mip 子资源的屏障写法 |
+| **材质自发光只有标量强度** | `.lmat` 里是 `emissive=<float>`，不是 RGB | 需要彩色自发光时把 `MaterialDesc::emissive` 改成 `Vec3`，`ObjectConstants.material.z` 已占位 |
 | 弹簧臂不避障 | 相机会穿过方柱 | 在 `CameraRig` 里对地形做球体射线裁剪（接口已隔离，改动小） |
-| 无骨骼/无贴图/无阴影 | 程序化纯色网格 + 方向光 | 保持零骨骼风格，后续可加描边、灯光贴图 |
 | ImGui 中文字体依赖系统字体 | 依次尝试 msyh/simhei/simsun | 可把字体文件放进 `assets/` 随包分发 |
-| 网格常驻 UPLOAD 堆 | 启动期同步上传，代码最简 | 场景资源变大后改成 DEFAULT 堆 + 上传堆一次性拷贝 |
 | 判定用 AABB 近似角色 | 角色是球+锥+环，AABB 略保守 | 可按部件做多包围盒，但接口不变 |
 | 未做 DPI 缩放 | 1600×900 逻辑像素 | 接 `WM_DPICHANGED` 与 ImGui DPI 缩放 |
+| 资产只接了 6 个道具 / 3 套材质 | 只覆盖灰盒场景 1，其余 3 组 glTF 与 3 套材质未烘焙 | 直接扩 `tools/bake_assets.sh` 的清单，`.lmesh/.lmat` 与读取代码无需改动 |
 
 ---
 
 ## 10. 交付说明
 
 - 源码目录：`lantern-photographer/`
-- 压缩包：`lantern-photographer-v0.2.0.zip`（含 `启动游戏.bat`，不包含 `build/` 产物）
-- 按任务要求**没有尝试推送任何仓库**（当前团队仓库地址不可用）。
-- 构建、测试、静态检查的全部命令与真实输出都在本 README 与 `docs/` 中。
+- 压缩包：`lantern-photographer-v0.3.0.zip`（含 `启动游戏.bat`、`shaders/`、烘焙好的 `assets/`，
+  不包含 `build/` 产物）
+- 按任务要求**没有尝试推送任何仓库**（团队仓库地址不可用）。
+- 构建、测试、静态检查、资产校验的全部命令与真实输出都在本 README 与 `docs/` 中。

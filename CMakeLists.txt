@@ -2,9 +2,10 @@
 # 提灯者 · 拍照游戏 —— 顶层构建脚本
 #   Windows + VS2022：生成 D3D12 可执行程序
 #   Linux / Windows：生成纯逻辑测试（不依赖 D3D12）
+#   tools/asset_bake：离线资产烘焙工具（cgltf 只进这里，不进游戏 exe）
 # =============================================================================
 cmake_minimum_required(VERSION 3.20)
-project(LanternPhotographer VERSION 0.2.0 LANGUAGES CXX)
+project(LanternPhotographer VERSION 0.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -40,7 +41,7 @@ else()
 endif()
 
 # -----------------------------------------------------------------------------
-# 纯逻辑测试：状态机 / 6 米限制 / 八步判定 / 评分 / 碰撞 / 程序化模型
+# 纯逻辑测试：状态机 / 6 米限制 / 八步判定 / 评分 / 碰撞 / 程序化模型 / 场景数据
 # -----------------------------------------------------------------------------
 option(LANTERN_BUILD_TESTS "构建纯逻辑测试" ON)
 if(LANTERN_BUILD_TESTS)
@@ -53,6 +54,7 @@ if(LANTERN_BUILD_TESTS)
         tests/test_geometry.cpp
         tests/test_camera.cpp
         tests/test_settings.cpp
+        tests/test_scene_data.cpp
     )
     target_link_libraries(lantern_logic_tests PRIVATE lantern_core)
     target_include_directories(lantern_logic_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
@@ -61,7 +63,22 @@ if(LANTERN_BUILD_TESTS)
 endif()
 
 # -----------------------------------------------------------------------------
-# Windows 渲染层：D3D12 + Win32 + ImGui
+# 离线资产烘焙工具（P1）：cgltf + stb_image 只被它使用
+#   不进游戏产物，默认不构建（需要素材与几分钟时间）
+# -----------------------------------------------------------------------------
+option(LANTERN_BUILD_BAKE_TOOL "构建离线资产烘焙工具 asset_bake" OFF)
+if(LANTERN_BUILD_BAKE_TOOL)
+    add_executable(asset_bake tools/asset_bake/main.cpp)
+    target_include_directories(asset_bake PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tools/asset_bake)
+    if(MSVC)
+        target_compile_options(asset_bake PRIVATE /W3)
+    else()
+        target_compile_options(asset_bake PRIVATE -Wall -Wextra)
+    endif()
+endif()
+
+# -----------------------------------------------------------------------------
+# Windows 渲染层：D3D12 + Win32 + ImGui（v0.3.0：PBR + IBL + 阴影 + Bloom/ACES/FXAA）
 # -----------------------------------------------------------------------------
 if(WIN32)
     set(IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui)
@@ -89,6 +106,12 @@ if(WIN32)
         src/render/d3d12/GfxDevice.cpp
         src/render/d3d12/Pipeline.cpp
         src/render/d3d12/GpuMesh.cpp
+        src/render/d3d12/TextureLoader.cpp
+        src/render/d3d12/Material.cpp
+        src/render/d3d12/SceneAssets.cpp
+        src/render/d3d12/Ibl.cpp
+        src/render/d3d12/ShadowMap.cpp
+        src/render/d3d12/PostProcess.cpp
         src/render/d3d12/Renderer.cpp
         src/render/d3d12/ImGuiLayer.cpp
     )
@@ -116,11 +139,22 @@ if(WIN32)
         target_compile_options(LanternPhotographer PRIVATE /W4)
     endif()
 
-    # HLSL 在运行时由 D3DCompileFromFile 编译，需要把源码放到 exe 同级的 shaders/ 下
+    # HLSL 在运行时由 D3DCompileFromFile 编译，需要把整个 shaders/ 目录放到 exe 同级
+    # （Pbr.hlsl 通过 #include "Common.hlsli" 依赖同目录文件）
     add_custom_command(TARGET LanternPhotographer POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders
             $<TARGET_FILE_DIR:LanternPhotographer>/shaders
         COMMENT "复制 HLSL 着色器到输出目录"
     )
+
+    # 离线烘焙的资产（.lmesh/.lmat/.dds/.hdr）也复制到 exe 同级，双击即可运行
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets)
+        add_custom_command(TARGET LanternPhotographer POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                ${CMAKE_CURRENT_SOURCE_DIR}/assets
+                $<TARGET_FILE_DIR:LanternPhotographer>/assets
+            COMMENT "复制烘焙资产到输出目录"
+        )
+    endif()
 endif()

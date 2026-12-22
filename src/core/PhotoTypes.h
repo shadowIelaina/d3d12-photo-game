@@ -105,6 +105,7 @@ struct SessionSnapshot {
     bool armBlocked = false;         // 弹簧臂是否因遮挡被收短
     float pitchDeg = 0.0f;           // 相机俯仰（度），水平仪用
     bool flash = false;              // 快门白闪（Shot 帧）
+    float actorSpeed01 = 0.0f;       // 角色速度归一化（0..1，冲刺=1），走动起伏用
     std::string hint;           // 当前可执行提示
     bool hasResult = false;
     JudgeResult result;

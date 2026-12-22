@@ -1,0 +1,37 @@
+# 由 tools/bake_assets.sh 生成：地台/方柱/石块用的 PBR 材质集
+# flags：1 baseColor / 2 normal / 4 orm / 8 emissive / 16 双面 / 32 透明
+[material]
+name=PavingStones070
+baseColor=1 1 1
+metallic=0.0
+roughness=1.0
+emissive=0 0 0
+emissiveScale=0
+flags=7
+baseColorTex=materials/PavingStones070/PavingStones070_basecolor.dds
+normalTex=materials/PavingStones070/PavingStones070_normal.dds
+ormTex=materials/PavingStones070/PavingStones070_orm.dds
+
+[material]
+name=Wood051
+baseColor=1 1 1
+metallic=0.0
+roughness=1.0
+emissive=0 0 0
+emissiveScale=0
+flags=7
+baseColorTex=materials/Wood051/Wood051_basecolor.dds
+normalTex=materials/Wood051/Wood051_normal.dds
+ormTex=materials/Wood051/Wood051_orm.dds
+
+[material]
+name=Rock030
+baseColor=1 1 1
+metallic=0.0
+roughness=1.0
+emissive=0 0 0
+emissiveScale=0
+flags=7
+baseColorTex=materials/Rock030/Rock030_basecolor.dds
+normalTex=materials/Rock030/Rock030_normal.dds
+ormTex=materials/Rock030/Rock030_orm.dds

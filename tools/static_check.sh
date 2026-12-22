@@ -26,7 +26,8 @@ echo "=================================================================="
 echo
 
 echo "[1/4] 模拟 SDK 语法检查（-fsyntax-only，定义了 _WIN32）"
-for file in Log CrashDump GfxDevice Pipeline GpuMesh Renderer ImGuiLayer; do
+RENDER_FILES="Log CrashDump GfxDevice Pipeline GpuMesh TextureLoader Material SceneAssets Ibl ShadowMap PostProcess Renderer ImGuiLayer"
+for file in $RENDER_FILES; do
     if "$CXX" -std=c++17 -fsyntax-only -D_WIN32 \
         -I"$MOCK_DIR" -Ithird_party/imgui -Ithird_party/imgui/backends \
         -Isrc -Isrc/core "$RENDER_DIR/$file.cpp" 2>/tmp/lantern_syntax_$file.log; then
@@ -37,6 +38,17 @@ for file in Log CrashDump GfxDevice Pipeline GpuMesh Renderer ImGuiLayer; do
         FAIL=1
     fi
 done
+# main.cpp 也纳入检查（命令行开关解析；Win32App.cpp 因 libstdc++ 不支持宽字符
+# 文件路径无法在 Linux 上检查，仍需 Windows 实机编译）
+if "$CXX" -std=c++17 -fsyntax-only -D_WIN32 \
+    -I"$MOCK_DIR" -Ithird_party/imgui -Ithird_party/imgui/backends \
+    -Isrc -Isrc/core -Isrc/render/d3d12 src/app/main.cpp 2>/tmp/lantern_syntax_main.log; then
+    echo "  [通过] app/main.cpp"
+else
+    echo "  [失败] app/main.cpp"
+    sed -n '1,25p' /tmp/lantern_syntax_main.log
+    FAIL=1
+fi
 echo
 
 echo "[2/4] 文本规则"
@@ -60,6 +72,9 @@ def read(path):
 source_files = []
 for base in ("src", "tests", "tools"):
     for dirpath, _, names in os.walk(os.path.join(root, base)):
+        # 第三方单头文件（cgltf/stb_image）属于 vendored 代码，不参与本项目风格检查
+        if os.sep + "third_party" in dirpath:
+            continue
         for name in names:
             if name.endswith((".cpp", ".h", ".hlsl", ".hlsli")):
                 source_files.append(os.path.join(dirpath, name))
@@ -81,9 +96,11 @@ for path in source_files:
         if not any(os.path.isfile(candidate) for candidate in candidates):
             failures.append(f"{path}: 找不到本地 include \"{target}\"")
 
-    # 粗略去掉行注释与字符串，检查花括号
+    # 粗略去掉行注释、字符常量与字符串，检查花括号
+    # 先剥字符常量（如 '"'），否则里面的引号会把后面的代码整段当成字符串
     stripped = re.sub(r'//[^\n]*', '', text)
     stripped = re.sub(r'/\*.*?\*/', '', stripped, flags=re.S)
+    stripped = re.sub(r"'(\\\\.|[^'\\\\])'", "''", stripped)
     stripped = re.sub(r'"(\\.|[^"\\])*"', '""', stripped)
     if stripped.count("{") != stripped.count("}"):
         failures.append(f"{path}: 花括号不平衡 {{={stripped.count('{')} }}={stripped.count('}')}")
@@ -123,9 +140,11 @@ for match in re.finditer(r'L"(?:VSMain|PSMain|vs_\d|ps_\d|cs_\d|gs_\d|hs_\d|ds_\
 if re.search(r'D3DCompileFromFile', pipeline) and '"vs_5_1"' not in pipeline:
     failures.append("Pipeline.cpp: 未使用窄字符串 profile，例如 \"vs_5_1\"")
 
-# 5. 渲染关键能力覆盖
+# 5. 渲染关键能力覆盖（v0.3.0：PBR + IBL + 阴影 + Bloom/ACES/FXAA）
 render_text = ""
-for name in ("GfxDevice.cpp", "Pipeline.cpp", "GpuMesh.cpp", "Renderer.cpp", "GfxDevice.h"):
+for name in ("GfxDevice.cpp", "Pipeline.cpp", "GpuMesh.cpp", "Renderer.cpp", "GfxDevice.h",
+             "TextureLoader.cpp", "Material.cpp", "SceneAssets.cpp", "Ibl.cpp", "ShadowMap.cpp",
+             "PostProcess.cpp"):
     render_text += read(os.path.join(root, "src", "render", "d3d12", name))
 
 required = {
@@ -135,15 +154,113 @@ required = {
     "RTV/DSV 描述符堆": "CreateDescriptorHeap",
     "着色器可见 SRV 堆": "D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE",
     "根签名": "CreateRootSignature",
-    "PSO": "CreateGraphicsPipelineState",
+    "图形 PSO": "CreateGraphicsPipelineState",
+    "计算 PSO（IBL）": "CreateComputePipelineState",
+    "CBV 根参数（b0 帧常量）": "D3D12_ROOT_PARAMETER_TYPE_CBV",
+    "描述符表根参数": "D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE",
+    "比较采样器（PCF）": "D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT",
+    "纹理拷贝上传": "CopyTextureRegion",
+    "UAV 描述符": "CreateUnorderedAccessView",
+    "cube SRV": "D3D12_SRV_DIMENSION_TEXTURECUBE",
     "Fence": "CreateFence",
     "Fence 等待": "SetEventOnCompletion",
     "资源屏障": "ResourceBarrier",
     "深度清屏": "ClearDepthStencilView",
+    "HDR 目标格式": "R16G16B16A16_FLOAT",
 }
 for label, keyword in required.items():
     if keyword not in render_text:
         failures.append(f"渲染层缺少关键能力：{label}（未找到 {keyword}）")
+
+# 6. 常量与描述符堆布局必须与 render-spec/02 第 3、5 节一致
+common = read(os.path.join(root, "src", "render", "d3d12", "D3D12Common.h"))
+layout_tokens = (
+    "kFrameConstantBytes = 304",
+    "kObjectConstantCount = 24",
+    "kPostConstantCount = 12",
+    "kSrvHeapSize = 512",
+    "kSrvImGuiReserved = 16",
+    "kSrvDefaultMaterial = 16",
+    "kSrvMaterialBase = 20",
+    "kSrvMaterialStride = 4",
+    "kSrvMaterialCount = 63",
+    "kSrvGlobalBase = 272",
+    "kSrvTargetBase = 280",
+    "kShadowMapSize = 2048",
+    "kBloomMipCount = 5",
+    "kFrameCount = 3",
+    "sizeof(FrameConstants) == 304",
+    "sizeof(ObjectConstants) == 96",
+    "sizeof(PostConstants) == 48",
+    "offsetof(ObjectConstants, baseColor) == 64",
+    "offsetof(ObjectConstants, material) == 80",
+)
+for token in layout_tokens:
+    if token not in common:
+        failures.append(f"D3D12Common.h 缺少规格约定：{token}")
+if "ShaderRegister = 0;  // b0" in read(os.path.join(root, "src", "render", "d3d12", "Pipeline.cpp")):
+    failures.append("Pipeline.cpp 仍在用根常量 b0（规格要求 b0 改成 CBV）")
+
+# 7. 着色器文件与入口点齐全
+shader_dir = os.path.join(root, "src", "render", "shaders")
+shader_requirements = {
+    "Common.hlsli": ("FrameCB", "ObjectCB", "ApplySway", "EnvBRDFApprox"),
+    "Pbr.hlsl": ("VSMain", "PSSky", "PSOpaque", "PSTransparent", "SampleCmpLevelZero",
+                 "gIrradiance", "gPrefilter", "gShadowMap"),
+    "Shadow.hlsl": ("VSMain", "gShadowViewProj"),
+    "Post.hlsl": ("PSBloomDown", "PSBloomUp", "PSTonemap", "PSFxaa", "ACESFitted",
+                  "1.0 / 2.2"),
+    "Ibl.hlsl": ("CSEquirectToCube", "CSProceduralSky", "CSPrefilter", "CSIrrradiance",
+                 "ImportanceSampleGGX", "numthreads(8, 8, 6)"),
+}
+for name, keywords in shader_requirements.items():
+    path = os.path.join(shader_dir, name)
+    if not os.path.isfile(path):
+        failures.append(f"缺少着色器 {name}")
+        continue
+    text = read(path)
+    for keyword in keywords:
+        if keyword not in text:
+            failures.append(f"{name} 缺少 {keyword}")
+if os.path.isfile(os.path.join(shader_dir, "Scene.hlsl")):
+    failures.append("旧的 Scene.hlsl 未删除（v0.3.0 已拆成 Pbr/Shadow/Post/Ibl）")
+
+# 8. pass 顺序：阴影 → 主 pass（天空/不透明/透明）→ 后处理
+renderer_text = read(os.path.join(root, "src", "render", "d3d12", "Renderer.cpp"))
+shadow_pos = renderer_text.find("DrawShadowPass(gfx)")
+main_pos = renderer_text.find("DrawMainPass(gfx, scene)")
+post_pos = renderer_text.find("post_.Draw(gfx, pipeline_, postSettings)")
+if min(shadow_pos, main_pos, post_pos) < 0:
+    failures.append("Renderer.cpp 缺少阴影/主 pass/后处理之一")
+elif not (shadow_pos < main_pos < post_pos):
+    failures.append("Renderer.cpp pass 顺序不是 阴影 → 主 pass → 后处理")
+for keyword in ("EPso::Sky", "EPso::Opaque", "EPso::Transparent", "kSrvGlobalBase"):
+    if keyword not in renderer_text:
+        failures.append(f"Renderer.cpp 缺少 {keyword}")
+
+# 9. cgltf 只能出现在离线工具里，游戏 exe 不新增运行时依赖
+for path in source_files:
+    relative = os.path.relpath(path, root)
+    if relative.startswith(os.path.join("tools", "asset_bake")):
+        continue
+    if "cgltf" in read(path):
+        failures.append(f"{relative}: cgltf 只能出现在 tools/asset_bake")
+
+# 10. 离线烘焙资产必须齐备（P1）
+assets_dir = os.path.join(root, "assets")
+models_dir = os.path.join(assets_dir, "models")
+model_count = 0
+for name in sorted(os.listdir(models_dir)) if os.path.isdir(models_dir) else []:
+    if os.path.isfile(os.path.join(models_dir, name, f"{name}.lmesh")) and \
+            os.path.isfile(os.path.join(models_dir, name, f"{name}.lmat")):
+        model_count += 1
+if model_count < 4:
+    failures.append(f"assets/models 里只有 {model_count} 个可用模型（P1 要求先接 4-6 个道具）")
+if not os.path.isfile(os.path.join(assets_dir, "materials", "materials.lmat")):
+    failures.append("缺少 assets/materials/materials.lmat（3 套 PBR 材质）")
+env_dir = os.path.join(assets_dir, "env")
+if not (os.path.isdir(env_dir) and any(n.lower().endswith(".hdr") for n in os.listdir(env_dir))):
+    failures.append("缺少 assets/env/*.hdr（IBL 的 HDRI 或程序化降级都不该省掉资产检查）")
 
 # 3. 八步判定顺序
 judge = read(os.path.join(root, "src", "core", "PhotoJudge.cpp"))
@@ -159,26 +276,39 @@ if positions != sorted(positions, key=lambda item: item[1]):
     failures.append("八步判定顺序与编号不一致")
 
 # 4. HLSL 常量数量与 C++ 一致
-hlsl = read(os.path.join(root, "src", "render", "shaders", "Scene.hlsl"))
-common = read(os.path.join(root, "src", "render", "d3d12", "D3D12Common.h"))
+common_hlsl = read(os.path.join(shader_dir, "Common.hlsli"))
+post_hlsl = read(os.path.join(shader_dir, "Post.hlsl"))
 
-def cbuffer_floats(name):
-    match = re.search(r"cbuffer\s+%s\b(.*?)\};" % name, hlsl, flags=re.S)
+def cbuffer_floats(text, name):
+    match = re.search(r"cbuffer\s+%s\b(.*?)\};" % name, text, flags=re.S)
     if not match:
         return None
     body = match.group(1)
-    return body.count("float4x4") * 16 + len(re.findall(r"\bfloat4\s+\w+", body)) * 4
+    sizes = {"float4x4": 16, "float4": 4, "float3": 3, "float2": 2, "float": 1}
+    total = 0
+    for chunk in body.split(";"):
+        declaration = re.sub(r"//.*", "", chunk).strip()
+        declaration = declaration.replace("row_major", "").strip()
+        match = re.search(r"(float4x4|float4|float3|float2|float)\s+\w+", declaration)
+        if match:
+            total += sizes[match.group(1)]
+    return total
 
-frame_floats = cbuffer_floats("FrameCB")
-object_floats = cbuffer_floats("ObjectCB")
-if frame_floats != 36:
-    failures.append(f"HLSL FrameCB 常量数量为 {frame_floats}，期望 36")
+frame_floats = cbuffer_floats(common_hlsl, "FrameCB")
+object_floats = cbuffer_floats(common_hlsl, "ObjectCB")
+post_floats = cbuffer_floats(post_hlsl, "PostCB")
+if frame_floats != 76:
+    failures.append(f"HLSL FrameCB 常量数量为 {frame_floats}，期望 76（304 字节）")
 if object_floats != 24:
     failures.append(f"HLSL ObjectCB 常量数量为 {object_floats}，期望 24")
-if "kFrameConstantCount = 36" not in common:
-    failures.append("C++ kFrameConstantCount 不是 36")
+if post_floats != 12:
+    failures.append(f"HLSL PostCB 常量数量为 {post_floats}，期望 12（48 字节）")
+if "kFrameConstantBytes = 304" not in common:
+    failures.append("C++ kFrameConstantBytes 不是 304")
 if "kObjectConstantCount = 24" not in common:
     failures.append("C++ kObjectConstantCount 不是 24")
+if "kPostConstantCount = 12" not in common:
+    failures.append("C++ kPostConstantCount 不是 12")
 
 # 7. _s 系列 CRT 函数在全局命名空间，加 std:: 前缀 MSVC 会报 C2039
 for path in source_files:
@@ -249,9 +379,12 @@ if failures:
         print("  [失败] " + item)
     sys.exit(1)
 print(f"  [通过] 检查了 {len(source_files)} 个源码文件")
-print("  [通过] 渲染关键能力齐备：交换链/深度/描述符堆/根签名/PSO/Fence/resize")
-print("  [通过] 八步判定顺序正确")
-print(f"  [通过] HLSL 与 C++ 常量一致：FrameCB={frame_floats}，ObjectCB={object_floats}")
+print("  [通过] 渲染关键能力齐备：交换链/深度/描述符堆/根签名/图形+计算 PSO/Fence/resize")
+print("  [通过] 描述符堆与常量布局符合规格（SRV 512 / 材质 4 连块 / 304B 帧常量）")
+print("  [通过] 着色器 5 个文件与入口点齐全，pass 顺序：阴影 → 主 pass → 后处理")
+print(f"  [通过] HLSL 与 C++ 常量一致：FrameCB={frame_floats}，ObjectCB={object_floats}，"
+      f"PostCB={post_floats}")
+print(f"  [通过] 离线资产：{model_count} 个模型 + 材质库 + HDRI；cgltf 未进入游戏源码")
 PY
 if [ $? -ne 0 ]; then FAIL=1; fi
 echo

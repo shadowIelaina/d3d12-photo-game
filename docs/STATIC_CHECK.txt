@@ -9,14 +9,23 @@
   [通过] GfxDevice.cpp
   [通过] Pipeline.cpp
   [通过] GpuMesh.cpp
+  [通过] TextureLoader.cpp
+  [通过] Material.cpp
+  [通过] SceneAssets.cpp
+  [通过] Ibl.cpp
+  [通过] ShadowMap.cpp
+  [通过] PostProcess.cpp
   [通过] Renderer.cpp
   [通过] ImGuiLayer.cpp
+  [通过] app/main.cpp
 
 [2/4] 文本规则
-  [通过] 检查了 55 个源码文件
-  [通过] 渲染关键能力齐备：交换链/深度/描述符堆/根签名/PSO/Fence/resize
-  [通过] 八步判定顺序正确
-  [通过] HLSL 与 C++ 常量一致：FrameCB=36，ObjectCB=24
+  [通过] 检查了 74 个源码文件
+  [通过] 渲染关键能力齐备：交换链/深度/描述符堆/根签名/图形+计算 PSO/Fence/resize
+  [通过] 描述符堆与常量布局符合规格（SRV 512 / 材质 4 连块 / 304B 帧常量）
+  [通过] 着色器 5 个文件与入口点齐全，pass 顺序：阴影 → 主 pass → 后处理
+  [通过] HLSL 与 C++ 常量一致：FrameCB=76，ObjectCB=24，PostCB=12
+  [通过] 离线资产：6 个模型 + 材质库 + HDRI；cgltf 未进入游戏源码
 
 [3/4] 启动脚本结构检查（启动游戏.bat + tools/msg）
   五个错误分支的实际内容（逐行核对）：

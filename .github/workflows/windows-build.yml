@@ -11,6 +11,29 @@ on:
   workflow_dispatch:
 
 jobs:
+  # ---------------------------------------------------------------------------
+  # Linux 侧：静态检查（mock SDK 语法检查 + 规则）+ 纯逻辑测试 + 离线资产校验
+  # 这一层能在没有 GPU 的机器上把"代码是否自洽"和"资产是否自洽"都卡住
+  # ---------------------------------------------------------------------------
+  static-and-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 静态检查（mock SDK + 文本规则 + 常量对齐）
+        run: |
+          bash tools/static_check.sh
+
+      - name: 纯逻辑测试（CMake + CTest 目标）
+        run: |
+          bash tools/run_tests.sh
+
+      - name: 离线资产校验（.lmesh/.lmat/.dds + 预算）
+        run: |
+          python3 tools/verify_assets.py
+
   build-and-test:
     # 固定 windows-2022：windows-latest 已迁到 Windows Server 2025 + VS2026，
     # 那台机器上没有 VS2022，"-G \"Visual Studio 17 2022\"" 在配置阶段就找不到实例。
@@ -85,9 +108,19 @@ jobs:
           if (-not (Test-Path $exe)) { throw "构建成功但没有找到 $exe" }
           $size = (Get-Item $exe).Length
           Write-Host "可执行文件：$exe（$size 字节）"
-          if (-not (Test-Path (Join-Path (Split-Path $exe) "shaders\Scene.hlsl"))) {
-            throw "缺少 shaders\Scene.hlsl（CMake 的 POST_BUILD 复制没生效）"
+          # v0.3.0：着色器拆成 5 个文件，Pbr.hlsl 通过 #include "Common.hlsli" 依赖同目录
+          $shaderDir = Join-Path (Split-Path $exe) "shaders"
+          foreach ($name in @("Common.hlsli", "Pbr.hlsl", "Shadow.hlsl", "Post.hlsl", "Ibl.hlsl")) {
+            if (-not (Test-Path (Join-Path $shaderDir $name))) {
+              throw "缺少 shaders\$name（CMake 的 POST_BUILD 复制没生效）"
+            }
           }
+          Write-Host "着色器 5 个文件已复制到 $shaderDir"
+          $assetDir = Join-Path (Split-Path $exe) "assets"
+          if (-not (Test-Path (Join-Path $assetDir "materials\materials.lmat"))) {
+            throw "缺少 assets\materials\materials.lmat（烘焙资产没有复制到输出目录）"
+          }
+          Write-Host "烘焙资产已复制到 $assetDir"
 
       - name: 运行纯逻辑测试（失败即红）
         shell: pwsh

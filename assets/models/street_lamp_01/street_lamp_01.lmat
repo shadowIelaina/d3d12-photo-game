@@ -1,0 +1,38 @@
+# 由 tools/asset_bake 生成，请勿手改（改素材后重新烘焙）
+# flags：1 baseColor / 2 normal / 4 orm / 8 emissive / 16 双面 / 32 透明
+[material]
+name=street_lamp_01
+baseColor=1.0000 1.0000 1.0000
+metallic=1.0000
+roughness=1.0000
+emissive=0.0000 0.0000 0.0000
+emissiveScale=0.0000
+flags=23
+baseColorTex=textures/street_lamp_01_basecolor.dds
+normalTex=textures/street_lamp_01_normal.dds
+ormTex=textures/street_lamp_01_orm.dds
+
+[material]
+name=street_lamp_01_glass
+baseColor=1.0000 1.0000 1.0000
+metallic=1.0000
+roughness=1.0000
+emissive=0.0000 0.0000 0.0000
+emissiveScale=0.0000
+flags=55
+baseColorTex=textures/street_lamp_01_glass_basecolor.dds
+normalTex=textures/street_lamp_01_glass_normal.dds
+ormTex=textures/street_lamp_01_glass_orm.dds
+
+[material]
+name=street_lamp_01_bulb
+baseColor=1.0000 1.0000 1.0000
+metallic=1.0000
+roughness=1.0000
+emissive=0.0000 0.0000 0.0000
+emissiveScale=0.0000
+flags=23
+baseColorTex=textures/street_lamp_01_bulb_basecolor.dds
+normalTex=textures/street_lamp_01_bulb_normal.dds
+ormTex=textures/street_lamp_01_bulb_orm.dds
+

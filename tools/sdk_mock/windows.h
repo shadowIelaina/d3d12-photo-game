@@ -37,6 +37,11 @@ using WNDPROC = LRESULT (*)(HWND, UINT, WPARAM, LPARAM);
 
 #define TRUE 1
 #define FALSE 0
+#define CALLBACK
+#define WINAPI
+#define EXCEPTION_EXECUTE_HANDLER 1
+using LPWSTR = wchar_t*;
+using PWSTR = wchar_t*;
 #define INFINITE 0xFFFFFFFFu
 #define MAX_PATH 260
 #define INVALID_FILE_ATTRIBUTES ((DWORD)-1)
@@ -146,3 +151,8 @@ DWORD WaitForSingleObject(HANDLE, DWORD milliseconds);
 BOOL CloseHandle(HANDLE);
 DWORD GetLastError();
 DWORD GetFileAttributesA(const char* path);
+
+// 入口层用到的少量 API（main.cpp）
+const wchar_t* GetCommandLineW();
+using LPTOP_LEVEL_EXCEPTION_FILTER = LONG (*)(EXCEPTION_POINTERS* info);
+LPTOP_LEVEL_EXCEPTION_FILTER SetUnhandledExceptionFilter(LPTOP_LEVEL_EXCEPTION_FILTER filter);

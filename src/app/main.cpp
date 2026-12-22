@@ -1,6 +1,13 @@
 // =============================================================================
 // main.cpp —— 程序入口（Windows）
 // 诊断约定：任何异常/崩溃都先写 lantern.log，再弹窗，最后带退出码结束。
+// v0.3.0 新增命令行开关（答辩时用来逐层拆管线）：
+//   --no-imgui      跳过全部 ImGui（保留窗口 + 场景）
+//   --no-ibl        关 IBL（只留方向光，看环境光贡献）
+//   --no-shadow     关阴影
+//   --no-bloom      关 Bloom
+//   --no-fxaa       关 FXAA
+//   --assets <dir>  指定资源目录（默认 exe 同级 assets）
 // =============================================================================
 #if defined(_WIN32)
 
@@ -9,6 +16,7 @@
 #include <cstdio>
 #include <exception>
 #include <string>
+#include <vector>
 
 #include "CrashDump.h"
 #include "Log.h"
@@ -41,10 +49,70 @@ LONG WINAPI CrashFilter(EXCEPTION_POINTERS* info) {
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
-// 命令行开关：--no-imgui 跳过全部 ImGui 渲染（保留窗口与场景），用于隔离 UI 嫌疑
-bool HasNoImGuiFlag() {
-    const std::wstring commandLine = GetCommandLineW();
-    return commandLine.find(L"--no-imgui") != std::wstring::npos;
+std::string NarrowPath(const std::wstring& wide) {
+    if (wide.empty()) return std::string();
+    const int size = WideCharToMultiByte(CP_ACP, 0, wide.c_str(), static_cast<int>(wide.size()),
+                                         nullptr, 0, nullptr, nullptr);
+    if (size <= 0) return std::string();
+    std::string out(static_cast<size_t>(size), '\0');
+    WideCharToMultiByte(CP_ACP, 0, wide.c_str(), static_cast<int>(wide.size()), out.data(), size,
+                        nullptr, nullptr);
+    return out;
+}
+
+std::vector<std::wstring> TokenizeCommandLine() {
+    std::vector<std::wstring> tokens;
+    const std::wstring line = GetCommandLineW();
+    std::wstring current;
+    bool inQuotes = false;
+    for (size_t i = 0; i < line.size(); ++i) {
+        const wchar_t c = line[i];
+        if (c == L'"') {
+            inQuotes = !inQuotes;
+            continue;
+        }
+        if (!inQuotes && (c == L' ' || c == L'\t')) {
+            if (!current.empty()) {
+                tokens.push_back(current);
+                current.clear();
+            }
+            continue;
+        }
+        current.push_back(c);
+    }
+    if (!current.empty()) tokens.push_back(current);
+    return tokens;
+}
+
+struct LaunchOptions {
+    bool noImgui = false;
+    bool ibl = true;
+    bool shadow = true;
+    bool bloom = true;
+    bool fxaa = true;
+    std::string assetsRoot;  // 空 = exe 同级 assets
+};
+
+LaunchOptions ParseCommandLine() {
+    LaunchOptions options;
+    const std::vector<std::wstring> tokens = TokenizeCommandLine();
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        const std::wstring& token = tokens[i];
+        if (token == L"--no-imgui") {
+            options.noImgui = true;
+        } else if (token == L"--no-ibl") {
+            options.ibl = false;
+        } else if (token == L"--no-shadow") {
+            options.shadow = false;
+        } else if (token == L"--no-bloom") {
+            options.bloom = false;
+        } else if (token == L"--no-fxaa") {
+            options.fxaa = false;
+        } else if (token == L"--assets" && i + 1 < tokens.size()) {
+            options.assetsRoot = NarrowPath(tokens[++i]);
+        }
+    }
+    return options;
 }
 
 } // namespace
@@ -52,13 +120,18 @@ bool HasNoImGuiFlag() {
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
     lantern::log::Init();
     SetUnhandledExceptionFilter(&CrashFilter);
-    const bool noImgui = HasNoImGuiFlag();
-    lantern::log::Info("wWinMain 进入（--no-imgui：%s）", noImgui ? "开" : "关");
+    const LaunchOptions options = ParseCommandLine();
+    lantern::log::Info("wWinMain 进入（--no-imgui：%s，--no-ibl：%s，--no-shadow：%s，"
+                       "--no-bloom：%s，--no-fxaa：%s）",
+                       options.noImgui ? "开" : "关", options.ibl ? "关" : "开",
+                       options.shadow ? "关" : "开", options.bloom ? "关" : "开",
+                       options.fxaa ? "关" : "开");
 
     int exitCode = 0;
     try {
         lantern::app::Win32App app;
-        exitCode = app.Run(instance, showCmd, noImgui);
+        exitCode = app.Run(instance, showCmd, options.noImgui, options.ibl, options.shadow,
+                           options.bloom, options.fxaa, options.assetsRoot);
     } catch (const std::exception& error) {
         exitCode = -3;
         lantern::log::Error("捕获到未处理异常：%s", error.what());

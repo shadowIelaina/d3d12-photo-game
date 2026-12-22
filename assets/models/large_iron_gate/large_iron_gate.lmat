@@ -1,0 +1,14 @@
+# 由 tools/asset_bake 生成，请勿手改（改素材后重新烘焙）
+# flags：1 baseColor / 2 normal / 4 orm / 8 emissive / 16 双面 / 32 透明
+[material]
+name=large_iron_gate
+baseColor=1.0000 1.0000 1.0000
+metallic=1.0000
+roughness=1.0000
+emissive=0.0000 0.0000 0.0000
+emissiveScale=0.0000
+flags=7
+baseColorTex=textures/large_iron_gate_basecolor.dds
+normalTex=textures/large_iron_gate_normal.dds
+ormTex=textures/large_iron_gate_orm.dds
+

@@ -200,50 +200,59 @@ ProceduralMesh BuildRibbon(float topWidth, float bottomWidth, float length, int 
     return mesh;
 }
 
-CharacterModel BuildLanternBearer() {    CharacterModel model;
+CharacterModel BuildLanternBearer() {
+    // v0.3.0（P2）：保留零骨骼 + 顶点摆动的程序化提灯者，只升级造型与发光
+    //   · 斗篷更细长、分段更密，剪影更接近"提灯"而不是"圆锥"
+    //   · 灯芯球抬高并加大自发光，配合着色器里的呼吸脉动
+    //   · 光环加粗、倾斜角更小，绕 Y 缓慢自转由渲染层传入的时间驱动
+    //   · 飘带加长加宽、相位错开，双频摆动在顶点着色器里完成
+    // 四个零件与名字保持不变（tests/test_geometry.cpp 与判定包围盒都依赖它们）。
+    CharacterModel model;
 
-    const Vec3 cloakColor(0.16f, 0.19f, 0.24f);
-    const Vec3 lampColor(0.95f, 0.78f, 0.42f);
-    const Vec3 ringColor(0.92f, 0.68f, 0.28f);
-    const Vec3 ribbonColor(0.85f, 0.62f, 0.42f);
+    const Vec3 cloakColor(0.13f, 0.16f, 0.21f);
+    const Vec3 lampColor(1.00f, 0.82f, 0.46f);
+    const Vec3 ringColor(0.95f, 0.70f, 0.30f);
+    const Vec3 ribbonColor(0.88f, 0.64f, 0.44f);
 
     // 倒锥身体：下窄上宽，像一盏罩住灯芯的斗篷
     {
         CharacterPart part;
         part.name = "body_cone";
-        part.mesh = BuildInvertedCone(0.12f, 0.42f, 1.05f, 32, cloakColor, 0.10f);
-        part.localTransform = Mat4::Translation(Vec3(0.0f, 0.10f, 0.0f));
+        part.mesh = BuildInvertedCone(0.10f, 0.40f, 1.12f, 48, cloakColor, 0.10f);
+        part.localTransform = Mat4::Translation(Vec3(0.0f, 0.08f, 0.0f));
         part.tint = cloakColor;
+        part.emissive = 0.02f;
         model.parts.push_back(std::move(part));
     }
-    // 球体头部 / 灯芯
+    // 球体头部 / 灯芯：自发光 0.65 是基准值，渲染层再乘时间脉动
     {
         CharacterPart part;
         part.name = "head_sphere";
-        part.mesh = BuildSphere(0.34f, 32, 20, lampColor, 0.06f);
-        part.localTransform = Mat4::Translation(Vec3(0.0f, 1.42f, 0.0f));
+        part.mesh = BuildSphere(0.32f, 40, 24, lampColor, 0.06f);
+        part.localTransform = Mat4::Translation(Vec3(0.0f, 1.46f, 0.0f));
         part.tint = lampColor;
         part.emissive = 0.65f;
         model.parts.push_back(std::move(part));
     }
-    // 环：腰间的悬浮光环，轻微倾斜
+    // 环：腰间的悬浮光环，轻微倾斜（绕 Y 自转由渲染层驱动）
     {
         CharacterPart part;
         part.name = "ring";
-        part.mesh = BuildTorus(0.56f, 0.04f, 48, 10, ringColor, 0.40f);
-        part.localTransform = Mat4::RotationZ(Deg2Rad(8.0f)) *
-                              Mat4::Translation(Vec3(0.0f, 1.02f, 0.0f));
+        part.mesh = BuildTorus(0.54f, 0.035f, 64, 12, ringColor, 0.40f);
+        part.localTransform = Mat4::RotationZ(Deg2Rad(6.0f)) *
+                              Mat4::Translation(Vec3(0.0f, 1.04f, 0.0f));
         part.tint = ringColor;
-        part.emissive = 0.35f;
+        part.emissive = 0.45f;
         model.parts.push_back(std::move(part));
     }
-    // 飘带：从光环后方垂下的带子
+    // 飘带：从光环后方垂下的带子，顶端固定、尾端摆动最大
     {
         CharacterPart part;
         part.name = "ribbon";
-        part.mesh = BuildRibbon(0.10f, 0.16f, 0.95f, 10, ribbonColor);
-        part.localTransform = Mat4::Translation(Vec3(0.0f, 1.00f, -0.42f));
+        part.mesh = BuildRibbon(0.09f, 0.20f, 1.10f, 16, ribbonColor);
+        part.localTransform = Mat4::Translation(Vec3(0.0f, 1.02f, -0.44f));
         part.tint = ribbonColor;
+        part.emissive = 0.05f;
         model.parts.push_back(std::move(part));
     }
     return model;

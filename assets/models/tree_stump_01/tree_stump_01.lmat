@@ -1,0 +1,14 @@
+# 由 tools/asset_bake 生成，请勿手改（改素材后重新烘焙）
+# flags：1 baseColor / 2 normal / 4 orm / 8 emissive / 16 双面 / 32 透明
+[material]
+name=tree_stump_01
+baseColor=1.0000 1.0000 1.0000
+metallic=1.0000
+roughness=1.0000
+emissive=0.0000 0.0000 0.0000
+emissiveScale=0.0000
+flags=23
+baseColorTex=textures/tree_stump_01_basecolor.dds
+normalTex=textures/tree_stump_01_normal.dds
+ormTex=textures/tree_stump_01_orm.dds
+

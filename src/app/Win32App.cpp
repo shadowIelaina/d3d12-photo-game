@@ -33,10 +33,27 @@ std::wstring ExecutableDirectory() {
     return pos == std::wstring::npos ? std::wstring() : path.substr(0, pos);
 }
 
+std::string NarrowPath(const std::wstring& wide) {
+    if (wide.empty()) return std::string();
+    const int size = WideCharToMultiByte(CP_ACP, 0, wide.c_str(), static_cast<int>(wide.size()),
+                                         nullptr, 0, nullptr, nullptr);
+    if (size <= 0) return std::string();
+    std::string out(static_cast<size_t>(size), '\0');
+    WideCharToMultiByte(CP_ACP, 0, wide.c_str(), static_cast<int>(wide.size()), out.data(), size,
+                        nullptr, nullptr);
+    return out;
+}
+
 } // namespace
 
-int Win32App::Run(HINSTANCE instance, int showCmd, bool noImgui) {
+int Win32App::Run(HINSTANCE instance, int showCmd, bool noImgui, bool ibl, bool shadow, bool bloom,
+                  bool fxaa, const std::string& assetsRoot) {
     noImgui_ = noImgui;
+    renderOptions_.ibl = ibl;
+    renderOptions_.shadow = shadow;
+    renderOptions_.bloom = bloom;
+    renderOptions_.fxaa = fxaa;
+    assetsRoot_ = assetsRoot;
     if (noImgui_) log::Warn("已启用 --no-imgui：跳过全部 ImGui 初始化与渲染（仅窗口 + 场景）");
     log::Info("应用启动：开始创建窗口");
     if (!CreateAppWindow(instance, showCmd)) {
@@ -164,9 +181,14 @@ bool Win32App::Initialize() {
               settings_.lookSensitivity, settings_.invertLookY ? "开" : "关",
               settings_.shoulderOffset, settings_.armLength);
 
-    const std::wstring shaderPath = ExecutableDirectory() + L"\\shaders\\Scene.hlsl";
-    log::Info("着色器文件：shaders\\Scene.hlsl（exe 同级目录）");
-    renderer_.Init(gfx_, *scene, shaderPath);
+    const std::wstring shaderDir = ExecutableDirectory() + L"\\shaders";
+    if (assetsRoot_.empty()) {
+        assetsRoot_ = NarrowPath(ExecutableDirectory()) + "\\assets";
+    }
+    log::Info("着色器目录：%s（exe 同级 shaders\\，含 Common.hlsli / Pbr / Shadow / Post / Ibl）",
+              "shaders");
+    log::Info("资源目录：%s", assetsRoot_.c_str());
+    renderer_.Init(gfx_, *scene, shaderDir, assetsRoot_, renderOptions_);
 
     initialized_ = true;
     log::Info("初始化全部完成，进入主循环");
@@ -216,7 +238,7 @@ void Win32App::Tick(float dt) {
 
     if (!noImgui_) {
         if (trace) log::Info("帧 %llu 阶段 5/6：ImGui Render（HUD + 取景框）", frame);
-        ui_.Draw(*session_, snapshot, gfx_, settings_);
+        ui_.Draw(*session_, snapshot, gfx_, settings_, renderer_.Toggles(), renderer_.Stats());
     }
 
     if (trace) log::Info("帧 %llu 阶段 6/6：GfxDevice::EndFrame（提交/Present/Signal）", frame);

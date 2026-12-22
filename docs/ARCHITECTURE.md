@@ -1,7 +1,12 @@
-# 架构设计说明（v0.1.0）
+# 架构设计说明（v0.3.0）
 
-本文记录「提灯者」第一版底座的技术选型、分层、数据流与关键取舍，
+本文记录「提灯者」的技术选型、分层、数据流与关键取舍，
 供四位场景作者、全栈工程师和答辩评审对照实现。
+
+> **v0.3.0 变更摘要**：渲染层从「根常量 + 单 HLSL + 单 PSO」升级为
+> **CBV b0 + 根常量 b1 + 后处理 b2 + PBR/IBL/阴影/Bloom/ACES/FXAA + 离线烘焙资产**。
+> 外部契约（`GameSession`、`SceneDefinition`、八步判定、状态机）保持兼容，只增不改。
+> 本文 ADR-5 / ADR-6 已按新方案重写，ADR-9～ADR-12 为 v0.3.0 新增。
 
 ---
 
@@ -12,10 +17,13 @@
 1. Windows + VS2022 可构建的 D3D12 灰盒程序：设备、交换链、深度、描述符堆、
    根签名、PSO、Fence、窗口 resize 齐全。
 2. 零骨骼「提灯者」程序化模型 + 顶点摆动、第三人称弹簧臂、胶囊碰撞、WASD。
-3. 五态玩法状态机、FOV 25–100、0.8 m/s 微调、6 米活动范围、快门冻结一帧、重拍保留机位。
+3. 五态玩法状态机、FOV 20–100、0.8 m/s 微调、6 米活动范围、快门冻结一帧、重拍保留机位。
 4. 八步早退拍照判定、四条实时进度条、可执行提示、1–3 星。
 5. ImGui HUD；灰盒里一个定点机位，闭环可走通。
 6. **玩法数学与状态机必须脱离渲染**，在无 D3D12 的 Linux 上可编译、可测试。
+7. **v0.3.0 视觉**：PBR metallic-roughness + 法线 + emissive、IBL、2048² 阴影、
+   Bloom、ACES tonemap、FXAA；灰盒场景改由离线烘焙的 `.lmesh/.lmat/.dds` 资产驱动，
+   1080p 目标 60 fps、显存目标 < 300 MB。
 
 **约束**
 
@@ -64,22 +72,104 @@
 - **取舍**：快照按值拷贝（含 `JudgeResult` 的 `std::string`）每帧一次，
   数据量很小（< 2 KB），可接受；如后续成为热点可改为引用 + 版本号。
 
-### ADR-5：根常量代替常量缓冲
+### ADR-5：每帧 CBV b0 + 每物体根常量 b1 + 后处理根常量 b2
 
-- **选择**：根签名两个 32 位常量参数：b0 每帧 36 个 float，b1 每物体 24 个 float。
-- **理由**：省掉 CBV 描述符、256 字节对齐、每帧映射上传；
-  灰盒 draw call 很少，根常量完全够用。
-- **备选**：常量缓冲 + 环形上传堆。场景复杂度上来后再迁移，接口（结构体）不变。
-- **取舍**：单次 `SetGraphicsRoot32BitConstants` 有 64 DWORD 上限，当前 36+24 正好够；
-  新增字段需要重新规划，已用 `static_assert` 锁死大小。
+> **v0.3.0 重写**：v0.1.0 曾用「两个 32 位常量参数」装下全部常量，场景变大后
+> 每帧常量从 36 float 涨到 76 float，超过 `SetGraphicsRoot32BitConstants`
+> 单参数 64 DWORD 的实际上限，且 PBR 需要更多空间，因此按规格改为三段式。
 
-### ADR-6：单个 HLSL + 单个 PSO
+- **选择**（严格按 `render-spec/02-render-spec.md`）：
+  - **场景根签名 `RS_Scene`**：
+    - `p0` = **CBV b0**，指向 `FrameConstants`（**304 字节 / 76 float**）；
+    - `p1` = **根常量 b1**，24 DWORD（`ObjectConstants`，**96 字节**）；
+    - `p2` = 材质描述符表 `t0..t3`（baseColor / normal / ORM / emissive）；
+    - `p3` = 全局描述符表 `t4..t7`（shadow / irradiance / prefilter / envCube）；
+    - 静态采样器：`s0` 各向异性 Wrap（材质），`s1` 线性 Clamp，`s2` 比较 Clamp（PCF）。
+  - **后处理根签名 `RS_Post`**：`p0` = **根常量 b0**，12 DWORD（`PostConstants`，**48 字节**）；
+    `p1` = 描述符表 `t0..t3`；`s0` 线性 Clamp；`DENY_VERTEX_SHADER_ROOT_ACCESS`。
+  - **IBL 根签名 `RS_Ibl`**（compute）：`p0` = 根常量 b0，8 DWORD；
+    另加 UAV 表 `u0` 与 SRV 表 `t0`。
+- **理由**：
+  - 每帧常量超过 64 DWORD 后无法一次 `SetGraphicsRoot32BitConstants` 灌完，
+    CBV 一次 `SetGraphicsRootConstantBufferView` 即可，且 3 帧环形缓冲天然规避 CPU/GPU 竞争；
+  - 每物体常量只有 24 DWORD（世界矩阵 + 颜色 + 材质），根常量最省一次描述符写；
+  - 后处理 pass 与场景 pass 的可见性需求完全不同（后处理不需要顶点着色器），
+    拆 `RS_Post` 比在 `RS_Scene` 上加 `DENY_*` 更清晰，也避免误用 PBR 参数。
+- **备选**：全部走 CBV（每物体也要 CBV，需要每帧 N 次 256 字节对齐分配）——
+  draw call 少时无收益，反而多了分配器复杂度。
+- **取舍**：常量布局成了跨 C++/HLSL 的硬契约，**唯一真源是
+  `src/render/d3d12/D3D12Common.h`**；`Common.hlsli` 必须逐字段同步，
+  两侧都加 `static_assert`，`tools/static_check.sh` 另做 `FrameCB=76 / ObjectCB=24 / PostCB=12`
+  token 检查。改布局 = 改协议，必须同步通知全栈工程师。
 
-- **选择**：`Scene.hlsl` 同时服务灰盒和角色，材质差异走 `gBaseColor/gParams`；
-  关闭背面剔除以支持单面飘带。
-- **理由**：第一版只有“受光纯色 + 自发光 + 雾”，没必要为每个材质建 PSO；
-  合并后 draw call 与状态切换最少，也减少着色器编译失败点。
-- **备选**：灰盒/角色两套 PSO。等出现描边、透明、贴图需求再拆。
+### ADR-6：按材质/用途拆 PSO，着色器拆 5 个文件
+
+> **v0.3.0 重写**：v0.1.0 是「单 HLSL + 单 PSO」，v0.3.0 引入 PBR、透明、双面、
+> 阴影深度、Bloom、Tonemap、FXAA 与 5 个 compute kernel，单 PSO 已无法覆盖。
+
+- **选择**：
+  - **图形 PSO 9 个**：`Opaque`、`OpaqueTwoSided`、`Transparent`、`Shadow`、
+    `BloomDown`、`BloomUp`、`Tonemap`、`Fxaa`（`Sky` 复用不透明 PSO 的深度设置）。
+  - **计算 PSO 5 个**：`EquirectToCube`、`ProceduralSky`、`Prefilter`、`Irradiance`、`Downsample`。
+  - **着色器 5 个文件**：`Common.hlsli`（常量 + PBR/GGX/摆动工具）、`Pbr.hlsl`
+    （天空/不透明/透明/3×3 PCF）、`Shadow.hlsl`（只有 VS）、`Post.hlsl`（Bloom/ACES/FXAA）、
+    `Ibl.hlsl`（5 个 kernel）。
+- **理由**：
+  - 不透明/透明/双面是**渲染状态**差异（混合、剔除、深度写），必须独立 PSO；
+  - 阴影 pass 只需要位置，去掉 PS 可省一半带宽；
+  - Bloom 下采样与上采样拓扑不同（13-tap / 9-tap tent），分开更好调参；
+  - 着色器拆文件后单次 `D3DCompileFromFile` 的失败点更小，报错定位更准。
+- **备选**：用根签名 + 动态分支在一个 PSO 里切材质——透明混合无法动态切换，
+  且 PBR 分支会让所有像素付寄存器代价。
+- **取舍**：PSO 数量从 1 涨到 14，启动期编译时间增加（实测 Linux 上 mock 检查无感，
+  Windows 实机预计几百毫秒）；换来的是 pass 可逐层开关，答辩能演示"关掉 Bloom 看差别"。
+
+### ADR-9：PBR metallic-roughness + 法线 + emissive，贴图离线压缩
+
+- **选择**：Cook-Torrance 的 GGX + Smith-Schlick + Schlick 菲涅尔，metallic-roughness 工作流；
+  材质贴图 4 张（baseColor / normal / ORM / emissive），flags 位
+  `1 baseColor · 2 normal · 4 ORM · 8 emissive · 16 双面 · 32 透明` 决定采样哪几张。
+- **理由**：glTF 2.0 的默认工作流就是 metallic-roughness，素材（9 组 glTF + 6 套 PBR）
+  可以直接烘焙，不用手工改材质；法线贴图让灰盒道具在低模下仍有细节。
+- **备选**：specular-glossiness（glTF 扩展，素材不全支持）。
+- **取舍**：缺贴图时回退到 4 张 1×1 默认贴图（SRV 16..19）并清掉对应 flag，
+  分支在 CPU 侧（PSO/材质块）决定，而不是像素着色器里判空。
+
+### ADR-10：IBL 离线/启动期一次卷积，运行期只采样
+
+- **选择**：HDRI（Radiance RGBE + RLE）→ 等距柱状 `R16G16B16A16_FLOAT` →
+  envCube 128²（mip0）→ prefilter 128²×7 mip（GGX 64 samples）→ irradiance 32²（256 samples），
+  全部 compute 在 `Init` 期用一次 `Immediate()` 提交；没有 HDRI 时用 `CSProceduralSky`。
+- **理由**：IBL 卷积是 O(采样数 × 像素数)，绝不能每帧做；`Init` 期做一次，
+  运行期只剩两次 SRV 采样（diffuse + specular），1080p 60 fps 的主要开销仍在 PBR 本身。
+- **备选**：预烘焙成 DDS cube map 随包分发（更快启动，但改亮度/换 HDRI 要重烘）。
+- **取舍**：启动期多几十毫秒；envCube **不生成 mip 链**（规格 S5 跳过），
+  `Ibl.cpp` 保留 `CSDownsample` kernel 但未派发，理由见 README 3.6 的差异清单。
+
+### ADR-11：资产离线烘焙，运行时不引入 glTF 解析器
+
+- **选择**：`tools/asset_bake`（独立的可选 CMake 目标）用 cgltf + stb_image 把 glTF
+  烘成自定义二进制 `.lmesh` + 文本 `.lmat` + DDS 贴图；**游戏 exe 不链接 cgltf/stb_image**。
+- **理由**：用户明确要求「cgltf 只进工具，exe 不新增运行时依赖」；
+  离线烘焙还能顺带做坐标转换（glTF 右手 → D3D 左手）、绕序反转、切线生成、
+  mip 链和压缩，运行期只需 `memcpy` 顶点 + 一次 `CopyTextureRegion`。
+- **备选**：运行期用 cgltf 直接读 glTF——多一个第三方依赖、解析耗时长、
+  还要在运行期做压缩（BC7 编码在 CPU 上很慢）。
+- **取舍**：改素材要重跑 `tools/bake_assets.sh`；`.lmesh/.lmat` 是自定义格式，
+  必须在 `INTERFACES.md` 里写清楚（尺寸校验由 `SceneAssets.cpp` 和
+  `tools/verify_assets.py` 双向把关）。
+
+### ADR-12：后处理链固定顺序，每步显式屏障
+
+- **选择**：`Shadow → Sky → Opaque → Transparent → BloomDown×5 → BloomUp×4 →
+  Tonemap(ACES + gamma 2.2 + dither) → FXAA → 后台缓冲 → ImGui`。
+  每一步在 RT 与 SRV 之间显式 `ResourceBarrier`，不依赖"隐式状态提升"。
+- **理由**：D3D12 没有隐式状态转换，漏一个屏障在调试层是 ERROR、在 Release 是黑屏/闪烁；
+  显式写出来也让答辩可以逐步解释每个 pass 的输入输出。
+- **备选**：`Enhanced Barriers`（D3D12 1.7+）——最低系统要求会抬高到 Win10 1903+，
+  当前用传统 `ResourceBarrier` 兼容性更好。
+- **取舍**：屏障代码量大（`PostProcess.cpp` 每步 2～4 个），
+  但换来 `--no-bloom` / `--no-fxaa` 能安全关掉整段。
 
 ### ADR-7：八步早退而不是加权打分
 
@@ -104,20 +194,29 @@
 
 ```text
 ┌─────────────────────────────────────────────────────────────┐
-│ app（Win32 + 输入 + 主循环）                                 │
+│ app（Win32 + 输入 + 主循环 + 命令行开关）                     │
 │   Win32App / main                                           │
 └───────────────┬───────────────────────────┬─────────────────┘
                 │                           │
 ┌───────────────▼──────────────┐  ┌─────────▼─────────────────┐
 │ render（D3D12 + ImGui）       │  │ core（纯逻辑，无平台依赖） │
-│  GfxDevice / Pipeline        │  │  GameSession / FSM        │
-│  GpuMesh / Renderer          │  │  PhotoJudge / CameraRig   │
-│  ImGuiLayer                  │  │  CharacterController      │
-└───────────────┬──────────────┘  │  SceneLibrary / MeshBuilder│
-                │                 └─────────┬─────────────────┘
-                │  只读 SessionSnapshot     │
-                └───────────────────────────┘
+│  GfxDevice（堆/交换链/CB 环） │  │  GameSession / FSM        │
+│  Pipeline（3 签名 + 14 PSO）  │  │  PhotoJudge / CameraRig   │
+│  TextureLoader / Material     │  │  CharacterController      │
+│  SceneAssets（.lmesh/.lmat）  │  │  SceneLibrary / MeshBuilder│
+│  GpuMesh / Ibl / ShadowMap    │  └─────────┬─────────────────┘
+│  PostProcess / Renderer       │            │
+│  ImGuiLayer / Log / CrashDump │            │
+└───────────────┬──────────────┘            │
+                │  只读 SessionSnapshot       │
+                └────────────────────────────┘
                               tests（Linux g++）
+
+┌─────────────────────────────────────────────────────────────┐
+│ tools/asset_bake（独立可选目标，产物 assets/ 随包分发）        │
+│   cgltf + stb_image → .lmesh / .lmat / .dds                  │
+│   ⚠️ exe 不链接 cgltf/stb_image，运行时零额外依赖             │
+└─────────────────────────────────────────────────────────────┘
 ```
 
 **依赖规则**
@@ -126,6 +225,8 @@
 2. `render` 可以依赖 `core` 的数据结构，但不得修改玩法状态。
 3. `app` 负责把平台输入翻译成 `InputState`，把按键边沿翻译成语义化操作。
 4. `tests` 只链接 `lantern_core`，不链接 D3D12/ImGui。
+5. `tools/asset_bake` 是**唯一**允许出现 `cgltf.h` / `stb_image.h` 的地方
+   （`static_check.sh` 会检查这一点）；它的输出 `assets/` 是游戏运行时的输入。
 
 ---
 
@@ -143,9 +244,17 @@ ImGui NewFrame（Win32 + DX12 后端）
 snapshot = GameSession::BuildSnapshot()
   ↓
 GfxDevice::BeginFrame（等待该帧 Fence -> 重置分配器/命令列表
-                       -> Present→RT 屏障 -> 绑定 RTV/DSV -> 清屏）
+                       -> Present→RT 屏障；不清屏、不绑 RTV）
   ↓
-Renderer::DrawScene（根常量 -> 灰盒 -> 光圈 -> 角色四零件）
+Renderer::DrawScene（pass 顺序固定，每步显式屏障）
+  1 Shadow      2048² 正交阴影图（只用 VS）
+  2 Sky         程序化夜空/地平线
+  3 Opaque      PBR 不透明（含道具、地标、角色）
+  4 Transparent PBR 透明（alpha 混合）
+  5 BloomDown×5 13-tap 降采样
+  6 BloomUp×4   9-tap tent 升采样
+  7 Tonemap     ACES Hill + gamma 2.2 + dither -> LDR
+  8 FXAA        3.11 -> 后台缓冲
   ↓
 ImGui HUD -> ImGui_ImplDX12_RenderDrawData
   ↓
@@ -154,8 +263,12 @@ GfxDevice::EndFrame（RT→Present 屏障 -> Execute -> Present -> Signal Fence�
 GameSession::NotifyFrameRendered（Shot -> Result）
 ```
 
-帧内资源：3 个命令分配器/命令列表槽位 + 3 个 Fence 值；`BeginFrame` 等待当前
-back buffer 对应的上一轮 GPU 工作完成，避免 CPU 跑飞。
+帧内资源：3 个命令分配器/命令列表槽位 + 3 个 Fence 值；
+每帧常量走 3×64 KB 的 CB 环形缓冲（`AllocConstants`），
+`BeginFrame` 等待当前 back buffer 对应的上一轮 GPU 工作完成，避免 CPU 跑飞。
+
+`Renderer::Options{ibl, shadow, bloom, fxaa}` 由命令行 `--no-ibl` 等开关和
+ImGui「渲染管线（答辩可逐层拆）」共同驱动，关掉某层就跳过对应 pass 与分配。
 
 ---
 
@@ -164,15 +277,21 @@ back buffer 对应的上一轮 GPU 工作完成，避免 CPU 跑飞。
 | 结构 | 位置 | 职责 |
 |---|---|---|
 | `GameConfig` | `core/GameConfig.h` | 所有手感/判定/评分参数，唯一数值源 |
-| `SceneDefinition` | `core/SceneTypes.h` | 静态场景：地标、光照、玩家出生点、定点机位 |
-| `Landmark` | `core/SceneTypes.h` | 带颜色 AABB，同时是碰撞体与遮挡体 |
+| `SceneDefinition` | `core/SceneTypes.h` | 静态场景：地标、光照、玩家出生点、定点机位、道具列表、环境/曝光/IBL/阴影/雾参数 |
+| `Landmark` | `core/SceneTypes.h` | 带颜色 AABB，同时是碰撞体与遮挡体；v0.3.0 增 `visible`（交接给道具）与 `material` |
+| `PropPlacement` | `core/SceneTypes.h` | v0.3.0：`.lmesh` 素材实例（模型名/部件/位置/偏航/缩放/自发光） |
 | `ShootingSpot` | `core/SceneTypes.h` | 定点机位光圈中心与半径 |
 | `CharacterState` | `core/CharacterController.h` | 角色位置与朝向（无骨骼，姿态由着色器摆动） |
 | `CameraState` | `core/LanternMath.h` | 位置/偏航/俯仰/FOV，探索与拍照共用 |
 | `JudgeInput` | `core/PhotoJudge.h` | 一次判定的完整输入（相机、主体、时间、遮挡体） |
 | `JudgeResult` | `core/PhotoTypes.h` | 八步明细、四条进度条、分数、星级、提示 |
-| `SessionSnapshot` | `core/PhotoTypes.h` | 渲染/HUD 的只读帧快照 |
-| `MeshVertex` | `core/MeshBuilder.h` | 44 字节顶点：位置/法线/颜色/摆动权重 |
+| `SessionSnapshot` | `core/PhotoTypes.h` | 渲染/HUD 的只读帧快照（v0.3.0 增 `actorSpeed01` 驱动摆动幅度） |
+| `MeshVertex` | `core/MeshBuilder.h` | 44 字节程序化顶点：位置/法线/颜色/摆动权重 |
+| `PbrVertex` | `render/d3d12/GpuMesh.h` | **68 字节** GPU 顶点：位置(0)/法线(12)/切线+手性(24)/UV(40)/颜色(48)/摆动(60) |
+| `FrameConstants` / `ObjectConstants` / `PostConstants` | `render/d3d12/D3D12Common.h` | 304 B / 96 B / 48 B，C++ 与 HLSL 的唯一契约 |
+| `Material` / `MaterialTable` | `render/d3d12/Material.h` | 每材质 4 连描述符块（t0..t3），缺图回退默认块 |
+| `LmeshData` / `LmatLibrary` | `render/d3d12/SceneAssets.h` | `.lmesh` 头/部件/顶点/索引 + `.lmat` 键值对材质库 |
+| `RenderItem` / `RenderStats` / `RenderToggles` | `render/d3d12/Renderer.h` | 绘制项（网格+材质+世界矩阵）、draw call/显存统计、逐层开关 |
 
 **不变量**
 
@@ -191,7 +310,14 @@ back buffer 对应的上一轮 GPU 工作完成，避免 CPU 跑飞。
   与 CPU 端无需转置。
 - 投影：左手系，NDC 深度 `[0,1]`，与 D3D 一致；近平面 0.05，远平面 200。
 - 单位：米、秒、弧度（配置里的角度字段以 `Deg` 结尾，使用前换算）。
-- 顶点布局（44 字节）：`POSITION`(0) → `NORMAL`(12) → `COLOR`(24) → `TEXCOORD`(36, x=摆动权重, y=相位)。
+- 顶点布局（v0.3.0 GPU 侧 68 字节）：`POSITION`(0) → `NORMAL`(12) → `TANGENT`(24, xyz + w 手性)
+  → `TEXCOORD`(40) → `COLOR`(48) → `SWAY`(60, x=权重, y=相位)。
+  程序化网格仍用 44 字节 `MeshVertex`，`GpuMesh::ConvertProceduralMesh` 在 CPU 侧补切线与 UV。
+- **glTF 坐标转换**（只在烘焙工具里做）：glTF 是右手系，D3D 是左手系，
+  转换规则为 **Z 取反 + 三角形环绕反转 + `tangent.w` 取反**；
+  否则法线贴图的绿色通道与背面剔除会同时出错。
+- 阴影矩阵：`view * proj * ShadowBiasMatrix()`，其中 bias 矩阵
+  `m[0]=0.5, m[5]=-0.5, m[12]=0.5, m[13]=0.5`（`LanternRenderMath.h::ShadowBiasMatrix`）。
 
 ---
 
@@ -255,13 +381,18 @@ score = 30 + 10*distanceQ + 15*azimuthQ + 20*coverageQ + 20*timingQ + 5*centerQ
 ## 9. 扩展性与可维护性
 
 - **场景扩展**：`SceneDefinition` 是纯数据，四位作者各加一条注册即可；
-  渲染层会把所有地标合并成一个网格，新增地标不增加 draw call。
+  可见地标由渲染层按材质合并，新增地标不显著增加 draw call；
+  需要精细模型时填 `props`（`.lmesh` 实例），不需要改任何渲染代码。
+- **材质扩展**：`assets/materials/materials.lmat` 加一段键值对即可被
+  `MaterialTable` 分配描述符块；贴图缺失会自动回退默认块并清 flag，不会崩。
 - **数值调整**：`GameConfig` 集中所有阈值，测试直接读取同一份配置，
   改数值不会出现“测试和游戏两套参数”。
 - **接口稳定**：`GameSession` 的公开方法只增不改；判定输入/输出结构变更
   必须同步 `tests/` 与 `docs/INTERFACES.md`。
 - **可测试性**：核心层无单例、无全局状态、无平台调用；每个测试用例独立构造
   `GameSession`，避免用例间污染。
+- **渲染可拆**：`Renderer::Options` + ImGui 面板能逐层开关 IBL/阴影/Bloom/FXAA，
+  答辩时可现场演示每一层的作用，也方便实机排查是哪一层出问题。
 
 ---
 
@@ -269,35 +400,45 @@ score = 30 + 10*distanceQ + 15*azimuthQ + 20*coverageQ + 20*timingQ + 5*centerQ
 
 | 风险 | 触发条件 | 影响 | 降级方案 |
 |---|---|---|---|
+| **新管线未在 Windows 实机验证** | 开发环境是 Linux，无 D3D12 | 首次实机可能编译失败或黑屏 | 静态检查已锁死常量/描述符/pass 顺序；按编译器与调试层报错逐个修，玩法逻辑零依赖 |
 | D3D12 实机编译失败 | 真实 SDK 与模拟头有差异 | 无法出画面 | 按编译器报错修 API；核心逻辑不受影响，测试仍可跑 |
 | HLSL 编译失败 | 寄存器/常量布局不一致 | 黑屏 | 用 `D3DCompile` 错误信息定位；必要时退回离线 FXC 编译 |
+| **描述符状态/屏障写错** | Bloom/IBL 的 RT↔SRV 转换漏了一步 | 黑屏、闪烁或调试层报错 | 每步显式屏障（见 ADR-12）；用 `--no-bloom`/`--no-ibl` 逐层排除 |
+| **IBL 亮度不对** | HDRI 曝光/强度参数未校准 | 画面过亮/过暗 | 用 `SceneDefinition::exposure`（EV）与 `RenderToggles` 现场调，不必重编译 |
+| **BC1 压缩画质下降** | Linux 无 `texconv.exe`，工具内置 BC1/BC4 | 颜色块状、法线有噪点 | Windows 侧换 DirectXTex/texconv 出 BC7，游戏端读 DDS 代码不用改 |
 | 中文字体缺失 | 精简版 Windows 无 msyh.ttc | HUD 方块字 | 回退默认字体并在 HUD 提示；后续随包带字体 |
 | 弹簧臂穿墙 | 角色贴近方柱 | 画面穿模 | 在 `CameraRig` 加球体射线裁剪；接口已隔离 |
 | 判定过严 | 玩家总在第二步失败 | 挫败感 | 只改 `GameConfig` 阈值，并用测试回归星级分布 |
 | 场景作者误改核心 | 直接改 `PhotoJudge` | 规则不一致 | Code Review + 接口文档 + 测试作为合同 |
-| 性能不足 | 场景作者堆大量地标 | 帧率下降 | 合并网格已做；再不行改 DEFAULT 堆 + 实例化 |
+| **性能不足 60 fps** | 1080p 下 PBR + 7 mip prefilter 采样过重 | 掉帧 | 先关 Bloom/FXAA；再降阴影图 2048→1024、减 prefilter mip 数；最后才动分辨率缩放 |
+| **显存超 300 MB** | 道具/材质继续增加 | 低端卡爆显存 | 烘焙工具已限制单图尺寸（color/normal 1024、ORM 512），`verify_assets.py` 会在越预算时报错 |
 
 ---
 
 ## 11. 上线（交付）方案
 
-第一版是课程演示用 Windows 桌面程序，交付流程：
+课程演示用 Windows 桌面程序，v0.3.0 的交付流程：
 
-1. **构建产物**：`cmake --build build --config Release` 生成 `LanternPhotographer.exe`
-   与 `shaders/Scene.hlsl`；两者必须同目录。
+1. **构建产物**：`cmake --build build --config Release` 生成 `LanternPhotographer.exe`；
+   `POST_BUILD` 会把整个 `shaders/`（5 个文件）与 `assets/`（约 38 MB）复制到 exe 同级，
+   **三者必须一起分发**，只拷 exe 会退回灰盒兜底。
 2. **运行检查清单**
-   - 程序启动后能看到灰盒地台、方柱、地面光圈与提灯者；
+   - 启动后能看到夜空 + 6 个烘焙道具（铁门、路灯、树桩×2、枯树干、火盆 + 木灯笼）、
+     地台与台阶贴图、提灯者发光呼吸，`lantern.log` 无 ERROR；
+   - ImGui 渲染面板能逐个关掉 IBL / 阴影 / Bloom / FXAA，画面有可见差异且不崩；
    - 走到光圈内出现 F 提示，按 F 后 HUD 切到 Aim，四条进度条实时变化；
-   - 滚轮能把 FOV 拉到 25/100 并被钳制；
+   - 滚轮能把 FOV 拉到 20/100 并被钳制；
    - 空格后画面冻结一帧并进入 Result，分数/星级/提示正确；
    - R 重拍后机位与朝向不变；Esc 能回到探索；
-   - 拖动窗口边缘改变大小，画面不拉伸、不崩溃。
+   - 拖动窗口边缘改变大小，HDR/LDR/Bloom 目标随之重建，画面不拉伸、不崩溃；
+   - 故意删掉 `assets/` 再启动，应退回纯灰盒且不崩溃（`RenderStats::greyboxFallback`）。
 3. **配置与依赖**：Windows 10 1809+、VC++ 运行库（VS2022 默认）、系统 `d3dcompiler_47.dll`；
-   无需安装 DirectX SDK。
-4. **日志与诊断**：当前用 `MessageBox` 弹出 HRESULT/着色器错误；
-   后续接 `OutputDebugString` + 文件日志，便于收集同学机器上的失败信息。
-5. **版本管理**：交付包命名 `lantern-photographer-v0.1.0.zip`，源码目录保留 `docs/`；
-   `build/` 不入包。按要求未推送任何远程仓库。
+   无需安装 DirectX SDK，**运行时不需要 cgltf/stb_image**。
+4. **日志与诊断**：`lantern.log` 记录启动/设备/资产/每帧阶段；
+   未捕获异常写 `lantern.dmp` 并用 dbghelp 把调用栈符号化追加到日志；
+   失败弹窗给出 HRESULT 与着色器行列号。`--no-imgui` 可在 ImGui 崩溃时排除 UI。
+5. **版本管理**：交付包命名 `lantern-photographer-v0.3.0.zip`，源码目录保留 `docs/`；
+   `build/` 不入包。按要求**未推送任何远程仓库**。
 
 ---
 
@@ -311,3 +452,6 @@ score = 30 + 10*distanceQ + 15*azimuthQ + 20*coverageQ + 20*timingQ + 5*centerQ
 | 4 八步判定/四条进度条/提示/星级 | `PhotoJudge`、`PhotoTypes` | 判定与评分测试（10 个失败分支） |
 | 5 ImGui HUD | `ImGuiLayer` | 静态检查 + Windows 实机清单 |
 | 6 固定拍摄点闭环 | `SceneLibrary`、`Win32App` | 逻辑测试覆盖流程；画面需实机确认 |
+| **7 P0 渲染地基** | `D3D12Common.h`、`Pipeline`、`Pbr.hlsl`、`Ibl`、`ShadowMap`、`PostProcess` | 常量对齐/描述符索引/pass 顺序静态检查；**画面需实机确认** |
+| **8 P1 离线资产** | `tools/asset_bake`、`SceneAssets`、`Material`、`TextureLoader` | `verify_assets.py`：6 模型 / 140k 三角形 / 21 draw call / 115.8 MB |
+| **9 P2 角色升级** | `MeshBuilder`、`Renderer`（光环自转 + 呼吸） | `test_character` 与 `test_scene_data` 覆盖零件/发光参数 |

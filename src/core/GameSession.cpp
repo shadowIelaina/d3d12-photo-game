@@ -249,6 +249,9 @@ SessionSnapshot GameSession::BuildSnapshot() const {
     snap.armBlocked = rig_.armBlocked;
     snap.pitchDeg = Rad2Deg(camera_.pitch);
     snap.flash = (snap.state == EGameState::Shot);
+    // v0.3.0：走路起伏由快照里的速度比例驱动（冲刺 = 1），渲染层不做玩法判断
+    snap.actorSpeed01 =
+        cfg_.sprintSpeed > 1e-4f ? Clamp01(actor_.velocity.Length() / cfg_.sprintSpeed) : 0.0f;
     {
         const Vec3 toCamera(camera_.position.x - actor_.position.x, 0.0f,
                             camera_.position.z - actor_.position.z);

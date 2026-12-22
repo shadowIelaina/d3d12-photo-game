@@ -7,6 +7,7 @@
 
 #include "AppSettings.h"
 #include "GfxDevice.h"
+#include "Renderer.h"
 
 #include "../../core/GameSession.h"
 
@@ -20,7 +21,7 @@ public:
 
     void NewFrame();
     void Draw(GameSession& session, const SessionSnapshot& snapshot, GfxDevice& gfx,
-              AppSettings& settings);
+              AppSettings& settings, RenderToggles& toggles, const RenderStats& stats);
 
     // 设置面板里点了"重绑定"后，由 Win32 层读走并等待下一个按键
     int PendingRebindAction() const { return pendingRebind_; }
@@ -31,7 +32,8 @@ private:
     void ApplyStyle();
     void DrawHud(GameSession& session, const SessionSnapshot& snapshot);
     void DrawOverlay(const SessionSnapshot& snapshot);
-    void DrawSettingsWindow(GameSession& session, AppSettings& settings);
+    void DrawSettingsWindow(GameSession& session, AppSettings& settings, RenderToggles& toggles,
+                            const RenderStats& stats);
 
     bool fontLoaded_ = false;
     bool heapBindLogged_ = false;
