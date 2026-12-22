@@ -102,6 +102,32 @@ void GpuMesh::Upload(GfxDevice& gfx, const void* vertexData, UINT64 vertexBytes,
     ID3D12Device* device = gfx.Device();
     const UINT64 indexBytes = static_cast<UINT64>(indexTotal) * sizeof(uint32_t);
 
+    // v0.3.2：录制命令前先自检，不合法就跳过该网格（调用方回退灰盒），
+    // 而不是等到 Close() 报一个看不出位置的 E_INVALIDARG
+    if (vertexData == nullptr || indexData == nullptr || vertexBytes == 0 || indexBytes == 0) {
+        log::Error("网格校验失败：顶点/索引数据为空（%llu + %llu 字节）",
+                   static_cast<unsigned long long>(vertexBytes),
+                   static_cast<unsigned long long>(indexBytes));
+        return;
+    }
+    if (stride == 0 || vertexBytes % stride != 0) {
+        log::Error("网格校验失败：顶点字节 %llu 不是步长 %u 的整数倍",
+                   static_cast<unsigned long long>(vertexBytes), stride);
+        return;
+    }
+    if (vertexBytes > 0xFFFFFFFFull || indexBytes > 0xFFFFFFFFull) {
+        log::Error("网格校验失败：单个缓冲超过 4 GB（顶点 %llu / 索引 %llu 字节），"
+                   "顶点/索引视图的 SizeInBytes 是 UINT，无法表示",
+                   static_cast<unsigned long long>(vertexBytes),
+                   static_cast<unsigned long long>(indexBytes));
+        return;
+    }
+    log::Info("网格上传：顶点 %llu 字节（步长 %u，%llu 个），索引 %llu 字节（%u 个 uint32），"
+              "DEFAULT 堆 + 一次性 staging",
+              static_cast<unsigned long long>(vertexBytes), stride,
+              static_cast<unsigned long long>(vertexBytes / stride),
+              static_cast<unsigned long long>(indexBytes), indexTotal);
+
     const D3D12_HEAP_PROPERTIES heap = HeapProps(D3D12_HEAP_TYPE_DEFAULT);
     const D3D12_RESOURCE_DESC vbDesc = BufferDesc(vertexBytes);
     ThrowIfFailed(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &vbDesc,
@@ -119,6 +145,12 @@ void GpuMesh::Upload(GfxDevice& gfx, const void* vertexData, UINT64 vertexBytes,
     ComPtr<ID3D12Resource> stagingI = CreateUploadBuffer(device, indexData, indexBytes);
 
     gfx.Immediate([&](ID3D12GraphicsCommandList* list) {
+        log::Info("  CopyBufferRegion：VB dst=%llu B src=%llu B；IB dst=%llu B src=%llu B；"
+                  "屏障 COPY_DEST → VERTEX_AND_CONSTANT_BUFFER / INDEX_BUFFER",
+                  static_cast<unsigned long long>(vertexBytes),
+                  static_cast<unsigned long long>(vertexBytes),
+                  static_cast<unsigned long long>(indexBytes),
+                  static_cast<unsigned long long>(indexBytes));
         list->CopyBufferRegion(vertexBuffer.Get(), 0, stagingV.Get(), 0, vertexBytes);
         list->CopyBufferRegion(indexBuffer.Get(), 0, stagingI.Get(), 0, indexBytes);
         D3D12_RESOURCE_BARRIER barriers[2] = {
@@ -139,6 +171,11 @@ void GpuMesh::Upload(GfxDevice& gfx, const void* vertexData, UINT64 vertexBytes,
 
     indexCount = indexTotal;
     vertexCount = stride > 0 ? static_cast<UINT>(vertexBytes / stride) : 0;
+    log::Info("  VB 绑定：BufferLocation=0x%llX，SizeInBytes=%u，StrideInBytes=%u；"
+              "IB 绑定：BufferLocation=0x%llX，SizeInBytes=%u，Format=R32_UINT",
+              static_cast<unsigned long long>(vertexView.BufferLocation), vertexView.SizeInBytes,
+              vertexView.StrideInBytes, static_cast<unsigned long long>(indexView.BufferLocation),
+              indexView.SizeInBytes);
 }
 
 } // namespace gfx

@@ -775,6 +775,40 @@ struct ID3D12CommandQueue : ID3D12Pageable {
 struct ID3D12Debug : IUnknown {
     virtual void EnableDebugLayer() = 0;
 };
+// v0.3.2：--debug-layer 用到的 InfoQueue（成员名与真实 SDK 一致）
+enum D3D12_MESSAGE_SEVERITY {
+    D3D12_MESSAGE_SEVERITY_CORRUPTION = 0,
+    D3D12_MESSAGE_SEVERITY_ERROR = 1,
+    D3D12_MESSAGE_SEVERITY_WARNING = 2,
+    D3D12_MESSAGE_SEVERITY_INFO = 3,
+    D3D12_MESSAGE_SEVERITY_MESSAGE = 4,
+};
+enum D3D12_MESSAGE_CATEGORY {
+    D3D12_MESSAGE_CATEGORY_APPLICATION_DEFINED = 0,
+    D3D12_MESSAGE_CATEGORY_MISCELLANEOUS = 1,
+    D3D12_MESSAGE_CATEGORY_INITIALIZATION = 2,
+    D3D12_MESSAGE_CATEGORY_CLEANUP = 3,
+    D3D12_MESSAGE_CATEGORY_RESOURCE_MANIPULATION = 4,
+    D3D12_MESSAGE_CATEGORY_EXECUTION = 5,
+    D3D12_MESSAGE_CATEGORY_SHADER = 6,
+};
+enum D3D12_MESSAGE_ID {
+    D3D12_MESSAGE_ID_UNKNOWN = 0,
+};
+struct D3D12_MESSAGE {
+    D3D12_MESSAGE_CATEGORY Category;
+    D3D12_MESSAGE_SEVERITY Severity;
+    D3D12_MESSAGE_ID ID;
+    const char* pDescription;
+    SIZE_T DescriptionByteLength;
+};
+struct ID3D12InfoQueue : ID3D12Pageable {
+    virtual UINT64 GetNumStoredMessages() = 0;
+    virtual HRESULT GetMessage(UINT64 messageIndex, D3D12_MESSAGE* message,
+                               SIZE_T* messageByteLength) = 0;
+    virtual void ClearStoredMessages() = 0;
+    virtual HRESULT SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY severity, BOOL b) = 0;
+};
 struct ID3D12Device : ID3D12Object {
     virtual HRESULT CreateCommandQueue(const D3D12_COMMAND_QUEUE_DESC* desc, REFIID riid,
                                        void** queue) = 0;

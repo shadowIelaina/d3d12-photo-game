@@ -28,27 +28,35 @@ UINT BlockForMaterial(const MaterialTable& materials, const std::string& name) {
 
 void Renderer::Init(GfxDevice& gfx, const SceneDefinition& scene, const std::wstring& shaderDir,
                     const std::string& assetsRoot, const Options& options) {
-    log::Info("渲染器初始化（v0.3.0）：场景 %s，着色器目录 %s，资源目录 %s", scene.id.c_str(),
-              "shaders", assetsRoot.c_str());
+    log::Info("渲染器初始化（v0.3.2）：场景 %s，资源目录 %s，--no-assets：%s", scene.id.c_str(),
+              assetsRoot.c_str(), options.skipAssets ? "开" : "关");
     toggles_.ibl = options.ibl;
     toggles_.shadow = options.shadow;
     toggles_.bloom = options.bloom;
     toggles_.fxaa = options.fxaa;
 
     textures_.SetRoot(assetsRoot);
-    textures_.InitDefaults(gfx);
+    textures_.InitDefaults(gfx);  // 4 张 1×1 默认贴图，不读文件，始终创建
     materials_.Init(gfx, textures_);
     assets_.Init(gfx, textures_, materials_, assetsRoot);
-    assets_.LoadMaterialLibrary(gfx, "materials/materials.lmat");
+    if (options.skipAssets) {
+        stats_.greyboxFallback = true;
+        log::Warn("--no-assets：跳过材质库 / 道具 / HDRI 读取，改用程序化灰盒跑完整帧");
+    } else {
+        assets_.LoadMaterialLibrary(gfx, "materials/materials.lmat");
+    }
 
     pipeline_.Init(gfx.Device(), shaderDir);
 
     BuildCharacter(gfx);
-    BuildPropDrawItems(gfx, scene);
+    if (!options.skipAssets) BuildPropDrawItems(gfx, scene);
     BuildStaticMeshes(gfx, scene);
 
     shadow_.Init(gfx, scene);
-    ibl_.Init(gfx, pipeline_, textures_, scene);
+    // --no-assets 时连 HDRI 也不读：IBL 走程序化夜空（compute 路径照样执行）
+    SceneDefinition iblScene = scene;
+    if (options.skipAssets) iblScene.environmentMap.clear();
+    ibl_.Init(gfx, pipeline_, textures_, iblScene);
     post_.Init(gfx, pipeline_);
 
     // 显存估算（CPU 侧口径：贴图 + 网格 + IBL + 离屏目标 + 后台缓冲）
@@ -66,11 +74,12 @@ void Renderer::Init(GfxDevice& gfx, const SceneDefinition& scene, const std::wst
     stats_.iblProcedural = ibl_.Procedural();
 
     log::Info("渲染器初始化完成：模型 %u 个（%u 三角形），材质 %u 套，贴图 %llu KB，网格 %llu KB，"
-              "显存估算 %llu MB",
+              "显存估算 %llu MB；贴图校验跳过 %u 张",
               stats_.models, assets_.TotalTriangles(), stats_.materials,
               static_cast<unsigned long long>(stats_.textureBytes / 1024),
               static_cast<unsigned long long>(stats_.meshBytes / 1024),
-              static_cast<unsigned long long>(stats_.estimatedVramBytes / (1024ull * 1024ull)));
+              static_cast<unsigned long long>(stats_.estimatedVramBytes / (1024ull * 1024ull)),
+              textures_.RejectedCount());
     if (stats_.greyboxFallback) {
         log::Warn("道具资产不可用：场景回退为灰盒方块（渲染管线仍然完整生效）");
     }

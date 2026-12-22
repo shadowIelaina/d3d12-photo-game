@@ -8,6 +8,9 @@
 //   --no-bloom      关 Bloom
 //   --no-fxaa       关 FXAA
 //   --assets <dir>  指定资源目录（默认 exe 同级 assets）
+// v0.3.2 新增（排查 Close 返回 E_INVALIDARG 用）：
+//   --debug-layer   设备创建前启用 D3D12 调试层，InfoQueue 消息逐条写日志（默认关）
+//   --no-assets     完全不读 assets/，用程序化灰盒跑完整帧
 // =============================================================================
 #if defined(_WIN32)
 
@@ -90,7 +93,9 @@ struct LaunchOptions {
     bool shadow = true;
     bool bloom = true;
     bool fxaa = true;
-    std::string assetsRoot;  // 空 = exe 同级 assets
+    bool debugLayer = false;  // --debug-layer
+    bool skipAssets = false;  // --no-assets
+    std::string assetsRoot;   // 空 = exe 同级 assets
 };
 
 LaunchOptions ParseCommandLine() {
@@ -108,6 +113,10 @@ LaunchOptions ParseCommandLine() {
             options.bloom = false;
         } else if (token == L"--no-fxaa") {
             options.fxaa = false;
+        } else if (token == L"--debug-layer") {
+            options.debugLayer = true;
+        } else if (token == L"--no-assets") {
+            options.skipAssets = true;
         } else if (token == L"--assets" && i + 1 < tokens.size()) {
             options.assetsRoot = NarrowPath(tokens[++i]);
         }
@@ -122,16 +131,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
     SetUnhandledExceptionFilter(&CrashFilter);
     const LaunchOptions options = ParseCommandLine();
     lantern::log::Info("wWinMain 进入（--no-imgui：%s，--no-ibl：%s，--no-shadow：%s，"
-                       "--no-bloom：%s，--no-fxaa：%s）",
+                       "--no-bloom：%s，--no-fxaa：%s，--debug-layer：%s，--no-assets：%s）",
                        options.noImgui ? "开" : "关", options.ibl ? "关" : "开",
                        options.shadow ? "关" : "开", options.bloom ? "关" : "开",
-                       options.fxaa ? "关" : "开");
+                       options.fxaa ? "关" : "开", options.debugLayer ? "开" : "关",
+                       options.skipAssets ? "开" : "关");
 
     int exitCode = 0;
     try {
         lantern::app::Win32App app;
         exitCode = app.Run(instance, showCmd, options.noImgui, options.ibl, options.shadow,
-                           options.bloom, options.fxaa, options.assetsRoot);
+                           options.bloom, options.fxaa, options.debugLayer, options.skipAssets,
+                           options.assetsRoot);
     } catch (const std::exception& error) {
         exitCode = -3;
         lantern::log::Error("捕获到未处理异常：%s", error.what());

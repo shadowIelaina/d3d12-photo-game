@@ -6,26 +6,36 @@
 
 #include "GfxDevice.h"
 
+#include <vector>
+
 namespace lantern {
 namespace gfx {
 
-void GfxDevice::Init(HWND hwnd, UINT width, UINT height) {
+void GfxDevice::Init(HWND hwnd, UINT width, UINT height, const InitOptions& options) {
     width_ = width;
     height_ = height;
-    log::Info("初始化图形设备：窗口尺寸 %ux%u", width, height);
+    debugLayer_ = options.debugLayer;
+    log::Info("初始化图形设备：窗口尺寸 %ux%u（--debug-layer：%s）", width, height,
+              debugLayer_ ? "开" : "关");
 
-#if defined(_DEBUG)
-    // 调试层：仅 Debug 构建启用，Release 不要求安装 Graphics Tools
-    ComPtr<ID3D12Debug> debugController;
-    if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debugController)))) {
-        debugController->EnableDebugLayer();
-        log::Info("D3D12 调试层已启用");
+    // 调试层必须在 D3D12CreateDevice 之前启用，之后无法再打开
+    if (debugLayer_) {
+        ComPtr<ID3D12Debug> debugController;
+        if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debugController))) && debugController) {
+            debugController->EnableDebugLayer();
+            log::Info("D3D12 调试层已启用（--debug-layer）：InfoQueue 消息会逐条写入本日志");
+        } else {
+            log::Warn("--debug-layer 请求失败：系统未安装「图形工具」可选功能，"
+                      "将不带调试层继续运行");
+            debugLayer_ = false;
+        }
     } else {
-        log::Warn("D3D12 调试层不可用（Release 运行正常，忽略）");
-    }
+#if defined(_DEBUG)
+        log::Info("Debug 构建但未加 --debug-layer：不启用调试层（避免拖慢启动）");
 #else
-    log::Info("Release 构建：未启用 D3D12 调试层");
+        log::Info("Release 构建：未启用 D3D12 调试层（需要时加 --debug-layer）");
 #endif
+    }
 
     CreateFactoryAndDevice();
     CreateCommandObjects();
@@ -39,14 +49,44 @@ void GfxDevice::Init(HWND hwnd, UINT width, UINT height) {
     CreateFence();
 
     frameIndex_ = swapChain_->GetCurrentBackBufferIndex();
+    DrainDebugMessages("Init");
     log::Info("图形设备初始化完成，当前后台缓冲索引 %u", frameIndex_);
+}
+
+void GfxDevice::DrainDebugMessages(const char* stage) {
+    if (!debugLayer_ || !infoQueue_) return;
+    const UINT64 count = infoQueue_->GetNumStoredMessages();
+    if (count == 0) return;
+
+    for (UINT64 i = 0; i < count; ++i) {
+        SIZE_T length = 0;
+        if (FAILED(infoQueue_->GetMessage(i, nullptr, &length)) || length == 0) continue;
+        std::vector<uint8_t> buffer(length);
+        auto* message = reinterpret_cast<D3D12_MESSAGE*>(buffer.data());
+        if (FAILED(infoQueue_->GetMessage(i, message, &length))) continue;
+        const char* text = message->pDescription != nullptr ? message->pDescription : "(无描述)";
+        ++debugMessageCount_;
+        switch (message->Severity) {
+            case D3D12_MESSAGE_SEVERITY_CORRUPTION:
+            case D3D12_MESSAGE_SEVERITY_ERROR:
+                log::Error("[D3D12][%s] ERROR id=%d：%s", stage,
+                           static_cast<int>(message->ID), text);
+                break;
+            case D3D12_MESSAGE_SEVERITY_WARNING:
+                log::Warn("[D3D12][%s] WARNING id=%d：%s", stage,
+                          static_cast<int>(message->ID), text);
+                break;
+            default:
+                log::Info("[D3D12][%s] INFO id=%d：%s", stage, static_cast<int>(message->ID), text);
+                break;
+        }
+    }
+    infoQueue_->ClearStoredMessages();
 }
 
 void GfxDevice::CreateFactoryAndDevice() {
     UINT factoryFlags = 0;
-#if defined(_DEBUG)
-    factoryFlags |= DXGI_CREATE_FACTORY_DEBUG;
-#endif
+    if (debugLayer_) factoryFlags |= DXGI_CREATE_FACTORY_DEBUG;
     ThrowIfFailed(CreateDXGIFactory2(factoryFlags, IID_PPV_ARGS(&factory_)),
                   "CreateDXGIFactory2");
 
@@ -54,6 +94,16 @@ void GfxDevice::CreateFactoryAndDevice() {
     ThrowIfFailed(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device_)),
                   "D3D12CreateDevice");
     log::Info("DXGI 工厂与 D3D12 设备创建成功（Feature Level 11_0）");
+
+    // 设备建好之后再取 InfoQueue：此后所有消息都会进日志
+    if (debugLayer_) {
+        if (SUCCEEDED(device_.As(&infoQueue_)) && infoQueue_) {
+            log::Info("InfoQueue 已就绪：后续每条 DEBUG/WARNING/ERROR 都带 ID 写进日志");
+        } else {
+            log::Warn("InfoQueue 获取失败：调试层消息不会进日志（设备仍可正常使用）");
+            infoQueue_.Reset();
+        }
+    }
 
     // 记录显卡型号，便于判断"驱动不支持"类问题
     ComPtr<IDXGIAdapter1> adapter;
@@ -334,10 +384,14 @@ void GfxDevice::Immediate(const std::function<void(ID3D12GraphicsCommandList*)>&
     ThrowIfFailed(commandList_->Reset(allocators_[index].Get(), nullptr),
                   "CommandList::Reset(Immediate)");
     fn(commandList_.Get());
+    // 关键顺序：先排空调试层消息再 Close —— 如果 Close 抛出 E_INVALIDARG，
+    // 造成它的那几条非法命令（ID + 描述）已经写在日志里了，不会丢
+    DrainDebugMessages("Immediate(录制完成，Close 之前)");
     ThrowIfFailed(commandList_->Close(), "CommandList::Close(Immediate)");
     ID3D12CommandList* lists[] = {commandList_.Get()};
     queue_->ExecuteCommandLists(1, lists);
     WaitForGpu();
+    DrainDebugMessages("Immediate(GPU 执行完)");
 }
 
 D3D12_GPU_VIRTUAL_ADDRESS GfxDevice::AllocConstants(UINT sizeInBytes) {
@@ -400,6 +454,9 @@ void GfxDevice::BeginFrame() {
 }
 
 void GfxDevice::EndFrame(bool vsync) {
+    // 本帧所有 pass 都记录完了：先把调试层消息落盘，再看 Close/Present 是否失败
+    DrainDebugMessages("帧 pass 记录完成");
+
     D3D12_RESOURCE_BARRIER barrier = TransitionBarrier(
         renderTargets_[frameIndex_].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
         D3D12_RESOURCE_STATE_PRESENT);
@@ -456,6 +513,7 @@ void GfxDevice::Resize(UINT width, UINT height) {
     for (UINT i = 0; i < kFrameCount; ++i) {
         frameFenceValues_[i] = fenceValue_;
     }
+    DrainDebugMessages("Resize");
     log::Info("Resize 完成：所有尺寸相关资源（深度/HDR/LDR/Bloom）已重建");
 }
 

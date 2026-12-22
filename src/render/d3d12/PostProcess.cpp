@@ -202,6 +202,29 @@ void PostProcess::Draw(GfxDevice& gfx, Pipeline& pipeline, const Settings& setti
         list->SetGraphicsRootDescriptorTable(1, gfx.SrvGpu(blockLdr_));
         DrawFullscreen(list);
     }
+
+    // ---- 6. 把本帧读过的目标复位成"下一帧的写入态" ----
+    // D3D12 的子资源状态是跨帧延续的：HDR / Bloom / LDR 在本帧末尾都是
+    // PIXEL_SHADER_RESOURCE，如果直接留给下一帧当 RTV 用就是非法状态
+    // （第一帧正常、第二帧调试层报 ERROR，实机上可能花屏或设备移除）。
+    {
+        D3D12_RESOURCE_BARRIER reset[1 + kBloomMipCount + 1];
+        UINT count = 0;
+        reset[count++] = TransitionBarrier(gfx.HdrTarget(),
+                                           D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                           D3D12_RESOURCE_STATE_RENDER_TARGET);
+        if (settings.bloomEnabled) {
+            for (UINT mip = 0; mip < kBloomMipCount; ++mip) {
+                reset[count++] = TransitionBarrier(gfx.BloomTarget(mip),
+                                                   D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                                   D3D12_RESOURCE_STATE_RENDER_TARGET);
+            }
+        }
+        reset[count++] = TransitionBarrier(gfx.LdrTarget(),
+                                           D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                           D3D12_RESOURCE_STATE_RENDER_TARGET);
+        list->ResourceBarrier(count, reset);
+    }
 }
 
 void PostProcess::Shutdown() {

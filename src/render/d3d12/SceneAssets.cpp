@@ -111,6 +111,7 @@ const ModelAsset* SceneAssets::Load(GfxDevice& gfx, const std::string& modelName
     auto model = std::make_unique<ModelAsset>();
     model->name = modelName;
     const std::string meshPath = root_ + "\\models\\" + modelName + "\\" + modelName + ".lmesh";
+    log::Info("开始加载模型：%s（.lmesh：%s）", modelName.c_str(), meshPath.c_str());
     if (!LoadLmesh(gfx, meshPath, *model)) {
         log::Warn("模型不可用：%s（该实例回退为灰盒方块）", meshPath.c_str());
         return nullptr;
@@ -177,9 +178,13 @@ bool SceneAssets::LoadLmesh(GfxDevice& gfx, const std::string& path, ModelAsset&
                             static_cast<size_t>(partCount) * kPartDescBytes +
                             static_cast<size_t>(vertexCount) * sizeof(PbrVertex) +
                             static_cast<size_t>(indexCount) * 4;
+    log::Info("  .lmesh 头部：version %u，%u part，%u 顶点（%u B/顶点），%u 索引，文件 %zu 字节，"
+              "按头部算应为 %zu 字节",
+              version, partCount, vertexCount, static_cast<UINT>(sizeof(PbrVertex)), indexCount,
+              bytes.size(), expected);
     if (bytes.size() != expected) {
-        log::Warn(".lmesh 尺寸不匹配（期望 %zu 字节，实际 %zu）：%s", expected, bytes.size(),
-                  path.c_str());
+        log::Error("网格校验失败，跳过该资产：%s（.lmesh 尺寸不匹配：期望 %zu 字节，实际 %zu）",
+                   path.c_str(), expected, bytes.size());
         return false;
     }
 
@@ -240,6 +245,7 @@ UINT SceneAssets::LoadMaterialLibrary(GfxDevice& gfx, const std::string& relativ
         if (c == '/') c = '\\';
     }
     path = root_ + "\\" + path;
+    log::Info("开始加载材质库：%s", path.c_str());
     std::vector<MaterialDesc> descs;
     if (!LoadLmat(path, descs)) {
         log::Warn("材质库不可用：%s（地标退默认材质）", path.c_str());

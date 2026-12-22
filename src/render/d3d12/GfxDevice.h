@@ -18,6 +18,14 @@
 namespace lantern {
 namespace gfx {
 
+// 设备初始化选项（放在类外：嵌套类带默认成员初始化器时，
+// GCC 不允许在同一个类的默认实参里使用它）
+struct GfxInitOptions {
+    // --debug-layer：设备创建前启用 D3D12 调试层，并把 InfoQueue 的
+    // DEBUG/WARNING/ERROR 逐条写进 lantern.log（默认关，不影响发布版性能）
+    bool debugLayer = false;
+};
+
 class GfxDevice {
 public:
     static constexpr UINT kFrameCount = gfx::kFrameCount;
@@ -27,9 +35,15 @@ public:
         D3D12_GPU_DESCRIPTOR_HANDLE gpu{};
     };
 
-    void Init(HWND hwnd, UINT width, UINT height);
+    using InitOptions = GfxInitOptions;
+
+    void Init(HWND hwnd, UINT width, UINT height, const InitOptions& options = InitOptions());
     void Shutdown();
     void Resize(UINT width, UINT height);
+
+    // 把 InfoQueue 里积压的消息全部写进日志（未启用调试层时是空操作）
+    void DrainDebugMessages(const char* stage);
+    bool DebugLayerActive() const { return debugLayer_; }
 
     // 一帧：等待该帧上一轮 GPU 工作 -> 重置分配器/命令列表 -> 后台缓冲转 RT（不清屏）
     void BeginFrame();
@@ -157,6 +171,11 @@ private:
     UINT64 fenceValue_ = 0;
     UINT64 frameFenceValues_[kFrameCount] = {0, 0, 0};
     UINT frameIndex_ = 0;
+
+    // v0.3.2：--debug-layer 时启用的 InfoQueue（默认空，所有 Drain 调用都是空操作）
+    bool debugLayer_ = false;
+    ComPtr<ID3D12InfoQueue> infoQueue_;
+    UINT64 debugMessageCount_ = 0;
 
     UINT frameTraceCount_ = 0;  // 只为前 3 帧打印阶段日志
 

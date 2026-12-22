@@ -47,14 +47,18 @@ std::string NarrowPath(const std::wstring& wide) {
 } // namespace
 
 int Win32App::Run(HINSTANCE instance, int showCmd, bool noImgui, bool ibl, bool shadow, bool bloom,
-                  bool fxaa, const std::string& assetsRoot) {
+                  bool fxaa, bool debugLayer, bool skipAssets, const std::string& assetsRoot) {
     noImgui_ = noImgui;
+    debugLayer_ = debugLayer;
     renderOptions_.ibl = ibl;
     renderOptions_.shadow = shadow;
     renderOptions_.bloom = bloom;
     renderOptions_.fxaa = fxaa;
+    renderOptions_.skipAssets = skipAssets;
     assetsRoot_ = assetsRoot;
     if (noImgui_) log::Warn("已启用 --no-imgui：跳过全部 ImGui 初始化与渲染（仅窗口 + 场景）");
+    if (skipAssets) log::Warn("已启用 --no-assets：不读 assets/，用程序化灰盒跑完整帧");
+    if (debugLayer) log::Warn("已启用 --debug-layer：性能会明显下降，仅用于排查");
     log::Info("应用启动：开始创建窗口");
     if (!CreateAppWindow(instance, showCmd)) {
         exitCode_ = 1;
@@ -156,7 +160,9 @@ bool Win32App::Initialize() {
     const UINT height = static_cast<UINT>(client.bottom - client.top);
     log::Info("窗口客户区尺寸 %ux%u，开始初始化 D3D12", width, height);
 
-    gfx_.Init(hwnd_, width, height);
+    gfx::GfxDevice::InitOptions gfxOptions;
+    gfxOptions.debugLayer = debugLayer_;
+    gfx_.Init(hwnd_, width, height, gfxOptions);
     if (noImgui_) {
         log::Warn("--no-imgui：跳过 ImGui 初始化（uiReady_ 保持 false，WndProc 不转发消息）");
     } else {

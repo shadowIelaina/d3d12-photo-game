@@ -1,4 +1,4 @@
-# 架构设计说明（v0.3.1）
+# 架构设计说明（v0.3.2）
 
 本文记录「提灯者」的技术选型、分层、数据流与关键取舍，
 供四位场景作者、全栈工程师和答辩评审对照实现。
@@ -7,6 +7,11 @@
 > **CBV b0 + 根常量 b1 + 后处理 b2 + PBR/IBL/阴影/Bloom/ACES/FXAA + 离线烘焙资产**。
 > 外部契约（`GameSession`、`SceneDefinition`、八步判定、状态机）保持兼容，只增不改。
 > 本文 ADR-5 / ADR-6 已按新方案重写，ADR-9～ADR-12 为 v0.3.0 新增。
+>
+> **v0.3.2 补的是"资产上传路径的可验证性"**：把 mip 上传的摆放算法抽成纯算术
+> `src/render/TextureLayout.h`（可在 Linux 单测），修了 `footprint.Offset` 必须 512
+> 对齐这个真实违规，并新增 `--debug-layer` / `--no-assets` 与逐项上传日志。
+> 详见 ADR-13。
 >
 > **v0.3.1 只修一处编译错误 + 补防回归检查，架构不变**：
 > `D3D12_RESOURCE_BARRIER` 的联合体成员在真实 SDK 是全大写 `UAV`，
@@ -183,6 +188,31 @@
   当前用传统 `ResourceBarrier` 兼容性更好。
 - **取舍**：屏障代码量大（`PostProcess.cpp` 每步 2～4 个），
   但换来 `--no-bloom` / `--no-fxaa` 能安全关掉整段。
+
+### ADR-13：上传路径的"可验证性"优先于"能跑就行"（v0.3.2）
+
+- **背景**：v0.3.1 在用户机器上初始化就 `Close() → E_INVALIDARG`，日志里没有任何
+  单个资产的记录，只能靠猜。真正原因是 `D3D12_PLACED_SUBRESOURCE_FOOTPRINT.Offset`
+  **必须 512 字节对齐**（`D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT`），而当时按
+  `rowPitch(256) × rows` 累加，小 mip（4×4 及以下）的 RowPitch 被抬到 256 后，
+  后面每个 mip 都落在 256 的奇数倍上。
+- **选择**：
+  1. 把 mip 摆放算法抽成**不依赖 D3D12 的纯算术头** `src/render/TextureLayout.h`
+     （`BuildMipPlacements`），memcpy 与 `CopyTextureRegion` 共用同一份布局；
+     因为它能在 Linux 编译，`tests/test_texture_layout.cpp` 直接把对齐规则变成回归用例。
+  2. 录制命令前做**显式校验**（`ValidateLayout`）：尺寸、512/256 对齐、
+     文件像素段是否够、`TEXTURE_COPY_LOCATION` 类型、staging 是否装得下；
+     不合法就跳过该资产 + 写明原因，不让 `Close()` 抛一个没有行号的 E_INVALIDARG。
+  3. 资产上传**逐项打日志**（DDS 头、每个 mip 的 footprint、网格字节与 VB/IB 绑定），
+     并新增 `--debug-layer`（InfoQueue 逐条落盘，且在 Close 之前排空）。
+- **理由**：这类"结构体字段填错"在 Linux 上无法被运行验证，只能靠
+  "把规则写成可测的纯函数 + 提交前断言 + 让驱动自己说话"三层防线。
+- **备选**：用 `CopyTextureRegion` 之前调用 `GetCopyableFootprints` 让 D3D12 自己算布局。
+  更"官方"，但把布局计算移到运行期、且无法在 Linux 单测；当前方案保留了同样的正确性，
+  又多了一层可测性。**后续若要支持更多格式，建议改成 `GetCopyableFootprints` 并保留这里
+  的对齐校验作为断言。**
+- **取舍**：多了一个头文件与一份"重复的算术"（DXGI 块参数仍在 `FormatBlockSize` 里）。
+  换来的是：这条规则从此有 CI 兜底，而不是只写在注释里。
 
 ### ADR-7：八步早退而不是加权打分
 
@@ -450,7 +480,7 @@ score = 30 + 10*distanceQ + 15*azimuthQ + 20*coverageQ + 20*timingQ + 5*centerQ
 4. **日志与诊断**：`lantern.log` 记录启动/设备/资产/每帧阶段；
    未捕获异常写 `lantern.dmp` 并用 dbghelp 把调用栈符号化追加到日志；
    失败弹窗给出 HRESULT 与着色器行列号。`--no-imgui` 可在 ImGui 崩溃时排除 UI。
-5. **版本管理**：交付包命名 `lantern-photographer-v0.3.1.zip`，源码目录保留 `docs/`；
+5. **版本管理**：交付包命名 `lantern-photographer-v0.3.2.zip`，源码目录保留 `docs/`；
    `build/` 不入包。按要求**未推送任何远程仓库**。
 
 ---

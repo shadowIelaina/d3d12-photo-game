@@ -1,8 +1,11 @@
-# 接口约定（v0.3.0 · 冻结；v0.3.1 未改任何接口）
+# 接口约定（v0.3.0 · 冻结；v0.3.1 / v0.3.2 未改玩法与场景接口）
 
 面向：四位场景作者、全栈工程师、后续维护者。
 变更本文件涉及的公开结构前，**必须**同步修改 `tests/` 与本文件，并通知全栈工程师。
 
+> **v0.3.2 说明**：只加了排查开关（`--debug-layer` / `--no-assets`）与实现在
+> `TextureLayout.h` 的上传布局规则，**玩法/场景/渲染契约仍不变**。
+>
 > **v0.3.1 说明**：只修了 D3D12 结构体成员大小写（`barrier.Uav` → `barrier.UAV`）
 > 并加静态检查规则，**本文件描述的玩法/场景/渲染契约全部不变**。
 
@@ -261,6 +264,17 @@ Shadow → Sky → Opaque → Transparent → BloomDown×5 → BloomUp×4
 | `<model>.lmesh` | 48 B 头（magic/版本/part 数/顶点数/索引数/包围盒）+ 104 B/part（名字/材质索引/顶点偏移/索引偏移/索引数）+ 68 B 顶点数组 + `uint32` 索引数组；尺寸严格校验，不符直接报错 |
 | `<model>.lmat` / `materials.lmat` | UTF-8 文本键值对：`material <名字>` 开头，随后 `baseColor 0.8 0.8 0.8`、`metallic 0.0`、`roughness 0.6`、`emissive 0.0`、`baseColorTex textures/x.dds`、`normalTex …`、`ormTex …`、`emissiveTex …`、`doubleSided 1`、`transparent 0` |
 | 贴图 | DDS（DX10 头）。颜色 BC1_sRGB / 法线 BC1 / ORM BC4；烘焙工具限制尺寸（color/normal 1024、ORM 512、透明基色 512） |
+| 上传布局 | **v0.3.2**：mip 的 `RowPitch` 只按 256 对齐、`footprint.Offset` 必须 512 对齐，算法在 `src/render/TextureLayout.h`（纯算术，可单测）；`TextureLoader` 与 `tests/test_texture_layout.cpp` 共用同一实现 |
+
+### 4.7 命令行开关（v0.3.2 全量）
+
+| 开关 | 作用 |
+|---|---|
+| `--no-imgui` | 跳过全部 ImGui（v0.2.0 起） |
+| `--no-ibl` / `--no-shadow` / `--no-bloom` / `--no-fxaa` | 逐层拆渲染管线 |
+| `--assets <dir>` | 指定资源根目录（默认 exe 同级 `assets`） |
+| `--debug-layer` | **v0.3.2**：设备创建前启用 D3D12 调试层，InfoQueue 每条消息带 ID 写日志（默认关） |
+| `--no-assets` | **v0.3.2**：完全不读 `assets/`（材质库/道具/HDRI），程序化灰盒跑完整帧 |
 
 新增/修改渲染内容时：
 

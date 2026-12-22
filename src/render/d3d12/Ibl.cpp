@@ -161,6 +161,20 @@ void Ibl::Bake(GfxDevice& gfx, Pipeline& pipeline, TextureLoader& textures,
             irradianceCube_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         list->ResourceBarrier(1, &irradianceToSrv);
+
+        // ---- S6：烘焙期间是 compute 读（NON_PIXEL_SHADER_RESOURCE），
+        // 但运行期由 PBR 像素着色器采样 t5/t6/t7 —— 必须再转成
+        // PIXEL_SHADER_RESOURCE，否则第一帧就是非法状态（调试层 ERROR）
+        D3D12_RESOURCE_BARRIER toPixel[3] = {
+            TransitionBarrier(envCube_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                              D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+            TransitionBarrier(prefilterCube_.Get(),
+                              D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                              D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+            TransitionBarrier(irradianceCube_.Get(),
+                              D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                              D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)};
+        list->ResourceBarrier(3, toPixel);
     });
 
     log::Info("IBL 烘焙完成：envCube %u²×6（1 mip）、prefilterCube %u²×6（%u mip）、"

@@ -55,6 +55,9 @@ public:
         bool shadow = true;
         bool bloom = true;
         bool fxaa = true;
+        // --no-assets：完全不读 assets/（材质库、道具、HDRI），
+        // 用程序化灰盒跑完整帧，用来确认渲染管线其余部分是否正常
+        bool skipAssets = false;
     };
 
     void Init(GfxDevice& gfx, const SceneDefinition& scene, const std::wstring& shaderDir,

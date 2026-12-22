@@ -3,16 +3,18 @@
 
 # 提灯者 · 摄影灰盒垂直切片
 
-> 四人小组期末项目「拍照游戏」的 v0.3.1：玩法闭环 + **PBR/IBL/阴影/Bloom/ACES/FXAA 渲染管线**
+> 四人小组期末项目「拍照游戏」的 v0.3.2：玩法闭环 + **PBR/IBL/阴影/Bloom/ACES/FXAA 渲染管线**
 > + 离线烘焙的 glTF 资产。目标是先跑通一条完整链路：
 > **进场景 → 走到定点机位 → 进入拍照 → 出分 → 重拍**，
 > 后续四位场景作者在同一套 `SceneDefinition` / `GameSession` 框架上各自扩展场景。
 >
-> **v0.3.1 只修一处真实编译错误 + 加防回归检查**，玩法与渲染设计零改动：
-> `D3D12_RESOURCE_BARRIER` 的联合体成员在真实 Windows SDK 里是全大写 **`UAV`**，
-> v0.3.0 写成了 `barrier.Uav.pResource`；而 `tools/sdk_mock` 也跟着写成 `Uav`，
-> 于是 Linux 静态检查全绿、Windows CI 编译阶段报 C2039。
-> 详见 3.7 节，检查规则见 5.1 节。
+> **版本脉络**：
+> - v0.3.1 修 `barrier.Uav` → `barrier.UAV`（Windows CI 抓到的编译错误），见 3.7 节；
+> - v0.3.2 定位用户机器上初始化 `CommandList::Close → E_INVALIDARG`：资产上传里
+>   **mip 的 `footprint.Offset` 没做 512 字节对齐**，同时补 `--debug-layer`、`--no-assets`、
+>   逐项上传日志和录制前校验，见 3.8 节。玩法与渲染设计未改。
+>
+> **实机验证边界照旧**：修复依据是规格与资产字节推导，**没有 GPU 实机确认**。
 
 ---
 
@@ -20,12 +22,12 @@
 
 | 部分 | 状态 | 说明 |
 |---|---|---|
-| 纯玩法逻辑（状态机、6 米限制、八步判定、评分、碰撞、程序化模型、场景渲染数据） | **已在 Linux 用 g++ 14.2 编译并运行测试** | 57 个用例 / 812 条断言全部通过，输出见 [TEST_OUTPUT.txt](docs/TEST_OUTPUT.txt) |
-| P0 渲染地基（CBV b0 + 根常量 b1 + 后处理 b2、PBR、IBL、阴影、Bloom/ACES/FXAA） | **代码完成，仅通过模拟 SDK 语法 + 常量对齐检查** | 14 个渲染/入口文件通过 `g++ -fsyntax-only`，见 [STATIC_CHECK.txt](docs/STATIC_CHECK.txt) |
+| 纯玩法逻辑（状态机、6 米限制、八步判定、评分、碰撞、程序化模型、场景渲染数据、贴图上传布局） | **已在 Linux 用 g++ 14.2 编译并运行测试** | 62 个用例 / 964 条断言全部通过，输出见 [TEST_OUTPUT.txt](docs/TEST_OUTPUT.txt) |
+| P0 渲染地基（CBV b0 + 根常量 b1 + 后处理 b2、PBR、IBL、阴影、Bloom/ACES/FXAA） | **代码完成，仅通过模拟 SDK 语法 + 常量对齐检查** | 15 个渲染/入口文件通过 `g++ -fsyntax-only`，见 [STATIC_CHECK.txt](docs/STATIC_CHECK.txt) |
 | P1 资产管线（离线烘焙 cgltf → .lmesh/.lmat/.dds，6 个道具 + 3 套材质接入） | **工具在本机实际跑通**，产物做格式与预算校验 | `tools/verify_assets.py` 通过：140k 三角形、21 draw call、显存估算 115.8 MB |
 | P2 程序化提灯者升级（造型 + 发光呼吸 + 光环自转，仍为零骨骼） | **已完成并由测试覆盖** | 4 个零件、名字与摆幅权重不变，只改造型参数与渲染侧脉动 |
-| Windows + VS2022 实机编译 / 运行 | **CI 已跑到 Windows 编译阶段并抓到 1 个真实错误**（`barrier.Uav` → `Uav` 大小写，v0.3.1 已修）；**运行与画面仍未验证**：本机是 Linux，没有 GPU 跑过 D3D12 | 见下文「实机验证边界」与 3.7 节 |
-| 运行期诊断 | **保留**：`lantern.log` + 退出码 + 失败弹窗 + `lantern.dmp` | 窗口闪退时按第 4 节排查 |
+| Windows + VS2022 实机编译 / 运行 | **CI 抓到过 1 个编译错误（v0.3.1 已修）**；**初始化跑不起来**：用户机器上资产上传的 `Close()` 返回 `E_INVALIDARG`，v0.3.2 已定位并修（3.8 节），**待用户用 `--debug-layer` 复跑确认** | 本机是 Linux，没有 GPU 跑过 D3D12 |
+| 运行期诊断 | **保留并加强**：`lantern.log` + 退出码 + 失败弹窗 + `lantern.dmp` + `--debug-layer` 调试层消息 | 窗口闪退时按第 4 节排查 |
 
 **实机验证边界（如实写）**：
 - 本机是 Linux，**没有任何一块 GPU 跑过新管线**；PBR 着色、IBL 卷积、阴影 bias、
@@ -376,10 +378,10 @@ cmake --build build --config Release --parallel
 | 阴影 | 2048² D32，正交 36×36 m，深度偏置 + 斜率偏置，3×3 PCF（`SampleCmpLevelZero`） |
 | 后处理 | HDR(R16G16B16A16_FLOAT) → Bloom 13-tap 下采样 5 级 → 9-tap 帐篷上采样（加法混合）→ ACES(Hill 拟合) → gamma 2.2 + 抖动 → LDR → FXAA 3.11 → 后台缓冲 → ImGui |
 | pass 顺序 | Shadow → Sky → Opaque → Transparent → BloomDown×5 → BloomUp×4 → Tonemap → FXAA → ImGui |
-| 调试开关 | `--no-ibl / --no-shadow / --no-bloom / --no-fxaa`，设置面板（F1）里也能实时勾选，HUD 显示 draw call / 三角形 / 材质 / 显存估算 |
+| 调试开关 | `--no-ibl / --no-shadow / --no-bloom / --no-fxaa`，设置面板（F1）里也能实时勾选，HUD 显示 draw call / 三角形 / 材质 / 显存估算；v0.3.2 追加 `--debug-layer`（调试层 + InfoQueue 逐条日志）与 `--no-assets`（完全跳过 assets/ 跑灰盒） |
 
 相机、移动、判定、状态机、`--no-imgui`、崩溃转储全部保持 v0.2.0 行为不变
-（回归测试 57 用例 812 断言全过）。
+（回归测试 62 用例 964 断言全过）。
 
 ### 3.6 P1 资产烘焙与「与规格的差异」清单
 
@@ -461,6 +463,72 @@ v0.3.0 按"驼峰"习惯写成了 `barrier.Uav.pResource`。
 **顺带证明 mock 也是错的**：把 `.UAV` 改回 `.Uav` 后，12 个渲染文件立刻语法失败
 （mock 里只有 `UAV` 了）；把 mock 改回 `Uav` 而源码保持 `.UAV`，同样 12 个失败。
 两个方向都验证过，见 5.1 节的自检记录。
+
+### 3.8 v0.3.2 定位初始化 `Close() → E_INVALIDARG`
+
+**现象**（用户机器上的 `lantern.log`）：设备、交换链、描述符堆、离屏目标、阴影图、
+常量环、ImGui 全部成功；打出「场景资产：资源根目录 …」之后，
+第一次 `CommandList::Close(Immediate)` 返回 `E_INVALIDARG (0x80070057)`，
+且**没有任何单个资产的加载日志** —— 说明非法命令是在资产上传路径里录进去的。
+
+**确定的违规（可以从资产字节 + 代码直接算出来，不依赖猜测）**：
+
+`D3D12_PLACED_SUBRESOURCE_FOOTPRINT` 有两条硬性对齐要求：
+
+| 字段 | 要求 | v0.3.1 的写法 |
+|---|---|---|
+| `Footprint.RowPitch` | 256 字节对齐（`D3D12_TEXTURE_DATA_PITCH_ALIGNMENT`） | ✅ 做了 |
+| `Offset` | **512 字节对齐**（`D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT`） | ❌ **没做** |
+
+v0.3.1 的 `TextureLoader::UploadDds` 把 `mipOffset` 按 `rowPitch * rows` 逐级累加。
+1024×1024 的 BC1 完整 mip 链有 11 级，**mip 9（8×8）的行宽只有 8 字节，
+对齐后 RowPitch = 256，于是 mip 9 的 Offset 落在 704256 = 256×2751（奇数倍）上，
+不是 512 的整数倍**。实测我们全部 33 张 BC 压缩贴图里，除两张 RGBA8 外，
+**每一张都有且仅有这样一个"misaligned"的 mip**。这正是 `Close()` 拒绝整条命令列表、
+而前面 8 个 mip 的拷贝看起来都正常的形态。
+
+**修复**：
+
+1. 把摆放算法抽成不依赖 D3D12 的纯算术 [TextureLayout.h](file:///workspace/lantern-photographer/src/render/TextureLayout.h)，
+   每个 mip 的起点都 `AlignUp64(cursor, 512)`，`RowPitch` 仍按 256；
+   memcpy 与 `CopyTextureRegion` **共用同一份布局**，不会一边写 256 一边报 512；
+2. 新增 `tests/test_texture_layout.cpp`（5 个用例）：断言所有 mip 的 offset 512 对齐，
+   并且**显式复现"朴素 256 累加会算出 512 不对齐"**，把这个坑钉在 CI 里；
+3. 1×1 默认贴图的 staging 从 `BufferDesc(4)` 改成 512 字节
+   （footprint 声明了 `RowPitch = 256`，缓冲至少要装得下一整行）。
+
+**不是这个原因也会被日志抓到**：v0.3.2 在录制前逐项校验
+（DDS 数据长度 vs 头部计算值、RowPitch 对齐、footprint 格式与资源格式一致、
+`TEXTURE_COPY_LOCATION` 类型、缓冲是否够大），不合法就**跳过该资产并写明原因**，
+不再等 `Close()` 报一个没有行号的 E_INVALIDARG。
+
+**同一个排查里另外发现并修掉的 3 处屏障问题**（都会在第二帧或首帧触发非法状态）：
+
+| 位置 | 问题 | 修法 |
+|---|---|---|
+| `ShadowMap::BeginPass` | 第一帧对阴影图做 `DEPTH_WRITE → DEPTH_WRITE` 同态转换（非法） | 状态相同就跳过该 barrier |
+| `PostProcess::Draw` 结尾 | HDR / Bloom×5 / LDR 读完停在 `PIXEL_SHADER_RESOURCE`，下一帧又被当 RTV 绑定 | 帧末统一转回 `RENDER_TARGET` |
+| `Ibl::Init` 结尾 | envCube/prefilter/irradiance 烘焙后停在 `NON_PIXEL_SHADER_RESOURCE`，却被像素着色器采样 | 追加 3 个 barrier 转到 `PIXEL_SHADER_RESOURCE` |
+
+**核查过但没问题的**：
+- 没有任何 `CreateConstantBufferView`，CBV 只走 `SetGraphicsRootConstantBufferView(0, …)`，
+  **不存在"CBV 塞进 SRV 表"**；
+- 所有 SRV/UAV 描述符都用 `Desc{}` 零初始化后再填字段（`WriteSrvTexture2D/Cube/2DArray`、
+  `WriteUavTexture2DArray`），没有未初始化的 `D3D12_VIEW_DESC`；
+- 每张贴图先 `COPY_DEST` → 拷完 → 一次性转 `PIXEL_SHADER_RESOURCE`，
+  没有"先转 SRV 再拷贝"，也没有对同一子资源重复转换。
+
+**新开关（排查用，默认关）**：
+
+| 开关 | 作用 |
+|---|---|
+| `--debug-layer` | 设备创建前 `EnableDebugLayer()`，取 `ID3D12InfoQueue`，把每条 DEBUG/WARNING/ERROR 带 `id=` 写进 `lantern.log`；在 `Immediate` 的 **Close 之前**先排空消息，所以即使 Close 抛异常，造成它的命令也已经落盘 |
+| `--no-assets` | 完全不读 `assets/`（材质库、道具、HDRI 都不读），用程序化灰盒跑完整帧，确认渲染管线其余部分正常 |
+
+**如实说明**：以上是"从规格与资产字节推导出的确定违规"，**没有在实机上验证修复**。
+用户下一步用 `--debug-layer` 重跑，日志里如果出现
+`ID 为 1042/1043 之类的 "Invalid copy footprint"` 或仍是同一条命令，
+就能直接确认；`--no-assets` 跑通则说明管线其余部分与资产无关。
 
 ## 4. 出问题先看 lantern.log 与退出码
 
@@ -571,12 +639,40 @@ C++ 异常、以及访问冲突这类 SEH 崩溃，也都会先写日志再弹�
 **我无法证明 `00007FFBB9DA8FBA` 就落在这里**（没有 dump 与模块名）。所以 v0.1.9 的重心是：
 把转储、符号化、阶段日志、`--no-imgui` 做齐，用这些手段**证实或证伪**，而不是宣布已修复。
 
+### 4.5 v0.3.2 排查开关：`--debug-layer` 与 `--no-assets`
+
+```powershell
+# 1) 先确认"是不是资产上传路径的问题"：不读 assets，用灰盒跑完整帧
+.\build\Release\LanternPhotographer.exe --no-assets
+
+# 2) 再打开调试层，让 D3D12 自己说哪条命令非法
+.\build\Release\LanternPhotographer.exe --debug-layer
+```
+
+`--debug-layer` 做三件事：
+
+1. 在 `D3D12CreateDevice` **之前** `ID3D12Debug::EnableDebugLayer()`（之后无法再打开）；
+2. 设备建好后取 `ID3D12InfoQueue`，把每条消息按严重级别写进 `lantern.log`：
+   `[D3D12][<阶段>] ERROR/WARNING/INFO id=<ID>：<描述>`；
+3. 在 **`CommandList::Close()` 之前**先排空消息 —— 这样即使 Close 抛
+   `E_INVALIDARG`，造成它的非法命令也已经写进日志，不会丢。
+
+日志里新增的资产上传记录（每条贴图）：DDS 头（宽/高/格式/mip/像素段偏移）、
+每个 mip 的 `rowBytes / rowPitch / rows / footprint.offset / 格式 / depth`、
+`staging` 总字节与文件像素段字节、`COPY_DEST → PIXEL_SHADER_RESOURCE` 屏障；
+每条网格：顶点字节/步长/个数、索引字节/个数、`CopyBufferRegion` 两端大小、
+`VB/IB` 的 `BufferLocation / SizeInBytes / StrideInBytes(Format)`。
+
+不合法时的行为：**跳过该资产并在日志里写明确原因**（哪一级 mip、哪个字段、
+期望多少、实际多少），不再等 Close 报一个没有行号的 `E_INVALIDARG`；
+被跳过的贴图会退回默认 1×1 贴图，界面仍然能起来。
+
 ## 5. 实测结果
 
 Linux（Debian 13，g++ 14.2.0）实际运行：
 
 ```text
-用例：57 通过 / 0 失败；断言：812 条，失败 0 条
+用例：62 通过 / 0 失败；断言：964 条，失败 0 条
 ```
 
 覆盖内容：
@@ -617,9 +713,9 @@ Linux（Debian 13，g++ 14.2.0）实际运行：
 
 实际结果（详见 [docs/STATIC_CHECK.txt](docs/STATIC_CHECK.txt)）：
 
-- 13 个渲染文件 + `src/app/main.cpp` 在 `-D_WIN32` + 模拟 SDK 头下通过
-  `g++ -fsyntax-only`（新增 `TextureLoader/Material/SceneAssets/Ibl/ShadowMap/PostProcess`）；
-- 74 个源码文件通过 UTF-8、include 存在性、花括号平衡、无 TODO 检查；
+- 13 个渲染文件 + `src/app/main.cpp`（共 14 个目标）在 `-D_WIN32` + 模拟 SDK 头下通过
+  `g++ -fsyntax-only`；`TextureLoader/Material/SceneAssets/Ibl/ShadowMap/PostProcess` 都在其中；
+- 76 个源码文件通过 UTF-8、include 存在性、花括号平衡、无 TODO 检查；
 - 交换链、深度缓冲、描述符堆、根签名、图形/计算 PSO、Fence、resize、
   CBV 根参数、描述符表、比较采样器、`CopyTextureRegion`、cube SRV 关键词齐备；
 - 描述符堆与常量布局逐条对齐规格（SRV 512 / 材质 4 连块 / 304 B 帧常量）；
@@ -631,7 +727,16 @@ Linux（Debian 13，g++ 14.2.0）实际运行：
 - **v0.3.1 新增：D3D12 结构体成员大小写规则**——
   源码与 mock 里出现 `.Uav` / `.DsV` / `.Rtv` / `.Cbv` / `.Srv` 等错误大小写即失败；
   mock 的 `D3D12_RESOURCE_BARRIER` 必须逐字含 `Transition` / `Aliasing` / `UAV` 三个成员；
-  `D3D12Common.h` 里必须出现 `barrier.UAV.pResource`。
+  `D3D12Common.h` 里必须出现 `barrier.UAV.pResource`；
+- **v0.3.2 新增：资产上传路径的 12 条防回归规则**——
+  `TextureLayout.h` 必须定义 512/256 两个对齐常量且每个 mip 起点重新 512 对齐；
+  `TextureLoader.cpp` 必须复用 `TextureLayout.h`、必须调 `ValidateLayout(`、
+  不得再出现 `BufferDesc(4)`（1×1 的 footprint 也要一整行 256 字节）；
+  `GfxDevice.cpp` 必须有 `DrainDebugMessages(` 与 `GetNumStoredMessages`；
+  `main.cpp` 必须有 `--debug-layer` / `--no-assets`，`Win32App.cpp` 必须把
+  `skipAssets` 传下去；`ShadowMap.cpp` 必须跳过同态转换；`PostProcess.cpp` 必须把
+  HDR/Bloom/LDR 转回 `RENDER_TARGET`；`Ibl.cpp` 必须把 IBL 贴图转成
+  `PIXEL_SHADER_RESOURCE`；`tests/test_texture_layout.cpp` 必须存在。
 
 新规则的自检（两个方向都试过，都用临时备份还原）：
 
@@ -639,6 +744,7 @@ Linux（Debian 13，g++ 14.2.0）实际运行：
 |---|---|
 | 源码写回 `barrier.Uav.pResource` | **失败**：`D3D12Common.h:130: 成员写法 '.Uav' 与真实 SDK 不符` + `UavBarrier 必须写 barrier.UAV.pResource`，另有 12 个渲染文件语法失败 |
 | mock 写回 `D3D12_RESOURCE_UAV_BARRIER Uav;` | **失败**：`sdk_mock/d3d12.h: D3D12_RESOURCE_BARRIER 联合体缺少 'D3D12_RESOURCE_UAV_BARRIER UAV;'`，另有 12 个渲染文件语法失败 |
+| 把 `TextureLayout.h` 的 offset 对齐改回 256 累加 | **失败两处**：静态检查报 `TextureLayout.h 的每个 mip 起点必须用 AlignUp64(cursor, 512) 重新对齐`；逻辑测试变成 `59 通过 / 3 失败`（`偏移全部512对齐`、`512BC4与RGBA8也对齐` 等三条断言） |
 | 恢复正确写法 | **通过**（本文件 5.1 的正常结果即还原后的输出） |
 
 **该检查不能替代 Windows 实机编译**：`Win32App.cpp`、ImGui 的 DX12/Win32 后端、
@@ -725,8 +831,9 @@ Explore/Aim/Result --P--> Pause --P--> 回到挂起前的状态
 
 | 风险 | 现状 | 后续方案 |
 |---|---|---|
-| **模拟 SDK 与真实 SDK 仍可能不一致** | v0.3.1 修了 `.Uav`（mock 与源码一起写错）并加了成员大小写检查；但 mock 的结构体尺寸、枚举取值、接口虚函数顺序都还是手抄的 | 成员大小写已由 `static_check.sh` 卡住；其余项只能靠 Windows CI 编译闸门。更彻底的做法是用真实 SDK 头做 `-fsyntax-only`（需要 Windows 或 wine + MSVC STL） |
-| **新渲染管线未在 Windows 实机验证** | Windows CI 已跑到编译阶段并抓到 1 个错误（v0.3.1 已修）；**运行与画面从未验证**，Linux 无 GPU 跑 D3D12 | 编译绿了之后，第一位有 Windows 环境的同学先跑 3.1 节；重点看 5 个着色器的 `D3DCompile` 报错、根签名/描述符堆创建、`CreateComputePSO` |
+| **v0.3.2 的修复未在实机确认** | `mip offset 512 未对齐` 是从规格与资产字节推导出的确定违规（33 张 BC 贴图每张都命中一处），但**没有 Windows 实机跑过** | 用户用 `--debug-layer` 重跑；若日志里出现 copy footprint 相关 ERROR 且仍在同一位置，说明还有第二个原因；若 `--no-assets` 能跑通则排除管线其余部分 |
+| **模拟 SDK 与真实 SDK 仍可能不一致** | v0.3.1 修了 `.Uav`，v0.3.2 又补了 `ID3D12InfoQueue` / `D3D12_MESSAGE`；结构体尺寸、枚举取值、接口虚函数顺序仍是手抄 | 成员大小写与关键成员名由 `static_check.sh` 逐字断言；其余靠 Windows CI 编译闸门 |
+| **新渲染管线未在 Windows 实机验证** | CI 编译阶段抓到过 1 个错误（v0.3.1 已修）；实机初始化在资产上传处失败（v0.3.2 已定位）；**画面从未验证** | 按 4.5 节先 `--no-assets` 再 `--debug-layer`，逐步缩小范围 |
 | **画面正确性未知** | 常量偏移、描述符索引、pass 顺序已由静态检查卡住，但阴影 bias、IBL 亮度、Bloom 阈值、FXAA 边缘都没有肉眼校过 | 先跑 `--no-ibl --no-shadow --no-bloom --no-fxaa` 逐个打开，用 ImGui 渲染面板对照 3.5 节的 pass 清单定位 |
 | **60 fps / 显存 300 MB 是设计目标而非实测** | 115.8 MB 是 CPU 侧估算（贴图+网格+离屏目标+后台缓冲），不含驱动额外开销 | 接 `IDXGIAdapter3::QueryVideoMemoryInfo` 取真实读数；上真机后用 PIX / GPUView 看各 pass 耗时 |
 | 启动游戏.bat 未实机验证 | 中文已移出 bat，bat 为纯 ASCII；结构检查通过，但 Linux 无法执行 cmd | Windows 同学双击确认错误提示与构建流程 |
@@ -745,14 +852,20 @@ Explore/Aim/Result --P--> Pause --P--> 回到挂起前的状态
 ## 10. 交付说明
 
 - 源码目录：`lantern-photographer/`
-- 压缩包：`lantern-photographer-v0.3.1.zip`（含 `启动游戏.bat`、`shaders/`、烘焙好的 `assets/`，
+- 压缩包：`lantern-photographer-v0.3.2.zip`（含 `启动游戏.bat`、`shaders/`、烘焙好的 `assets/`，
   不包含 `build/` 产物）
-- v0.3.1 相对 v0.3.0 的代码差异只有 3 个文件：
-  `src/render/d3d12/D3D12Common.h`（`.Uav` → `.UAV`）、
-  `tools/sdk_mock/d3d12.h`（mock 成员改名 + 补 `Aliasing` 与 RTV/DSV/UAV 的视图联合体）、
-  `tools/static_check.sh`（新增成员大小写规则）；外加
-  `CMakeLists.txt`（版本号 0.3.1）、本 README 与 `docs/ARCHITECTURE.md`、
-  `docs/INTERFACES.md`（只加说明）、重跑的 `docs/TEST_OUTPUT.txt` 与 `docs/STATIC_CHECK.txt`。
-  **玩法、渲染设计、着色器与资产一个字节没动。**
+- v0.3.2 相对 v0.3.1 的改动：
+  - **新增** `src/render/TextureLayout.h`（纯算术，mip 上传布局：offset 512 / rowPitch 256）
+    与 `tests/test_texture_layout.cpp`（5 个用例）；
+  - `src/render/d3d12/TextureLoader.cpp`（改用共享布局、逐 mip 日志、录制前校验、
+    1×1 默认贴图 staging 从 4 字节改成 512 字节）；
+  - `src/render/d3d12/GfxDevice.h/.cpp`（`--debug-layer`、InfoQueue 排空、Immediate 在 Close 前落日志）；
+  - `src/render/d3d12/GpuMesh.cpp`（顶点/索引字节、步长、VB/IB 绑定日志与尺寸校验）；
+  - `src/render/d3d12/SceneAssets.cpp`（逐模型/逐材质库日志与尺寸不匹配时的明确错误）；
+  - `src/render/d3d12/Renderer.h/.cpp`（`--no-assets`）、`src/app/main.cpp`、`src/app/Win32App.h/.cpp`（接线）；
+  - `src/render/d3d12/ShadowMap.cpp`、`PostProcess.cpp`、`Ibl.cpp`（3 处屏障修正）；
+  - `tools/sdk_mock/d3d12.h`（`ID3D12InfoQueue` / `D3D12_MESSAGE`）、
+    `tools/static_check.sh`（资产上传路径的 12 条防回归规则）、`CMakeLists.txt`（0.3.2 + 新测试目标）。
+  - **玩法逻辑、判定、场景数据、着色器、烘焙资产一个字节没动。**
 - 按任务要求**没有尝试推送任何仓库**（团队仓库地址不可用）。
 - 构建、测试、静态检查、资产校验的全部命令与真实输出都在本 README 与 `docs/` 中。

@@ -84,7 +84,9 @@ for base in ("src", "tests", "tools"):
 include_dirs = [
     os.path.join(root, "src"),
     os.path.join(root, "src", "core"),
+    os.path.join(root, "src", "render"),
     os.path.join(root, "src", "render", "d3d12"),
+    os.path.join(root, "tests"),
     os.path.join(root, "third_party", "imgui"),
     os.path.join(root, "third_party", "imgui", "backends"),
 ]
@@ -296,6 +298,54 @@ for token in ("D3D12_RESOURCE_TRANSITION_BARRIER Transition;",
 if "barrier.UAV.pResource" not in common:
     failures.append("D3D12Common.h: UavBarrier 必须写 barrier.UAV.pResource")
 
+# 12. v0.3.2：资产上传路径的防回归（对齐规则 / 调试层 / 灰盒开关）
+texture_loader = read(os.path.join(root, "src", "render", "d3d12", "TextureLoader.cpp"))
+texture_layout = read(os.path.join(root, "src", "render", "TextureLayout.h"))
+gfx_device = read(os.path.join(root, "src", "render", "d3d12", "GfxDevice.cpp"))
+main_cpp = read(os.path.join(root, "src", "app", "main.cpp"))
+app_cpp = read(os.path.join(root, "src", "app", "Win32App.cpp"))
+shadow_cpp = read(os.path.join(root, "src", "render", "d3d12", "ShadowMap.cpp"))
+post_cpp = read(os.path.join(root, "src", "render", "d3d12", "PostProcess.cpp"))
+ibl_cpp = read(os.path.join(root, "src", "render", "d3d12", "Ibl.cpp"))
+
+v032_rules = (
+    (texture_layout, "kTextureDataPlacementAlignment = 512",
+     "TextureLayout.h 必须定义 512 字节的 footprint.Offset 对齐"),
+    (texture_layout, "kTextureDataPitchAlignment = 256",
+     "TextureLayout.h 必须定义 256 字节的 RowPitch 对齐"),
+    (texture_layout, "placement.offset = AlignUp64(cursor, kTextureDataPlacementAlignment);",
+     "TextureLayout.h 的每个 mip 起点必须用 AlignUp64(cursor, 512) 重新对齐"),
+    (texture_loader, "../TextureLayout.h",
+     "TextureLoader.cpp 必须复用 TextureLayout.h 的布局计算（不要在本地另算一套）"),
+    (texture_loader, "ValidateLayout(",
+     "TextureLoader.cpp 必须在录制命令前校验 DDS 布局"),
+    (texture_loader, "D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT",
+     "TextureLoader.cpp 必须检查 footprint.Offset 的 512 对齐"),
+    (gfx_device, "DrainDebugMessages(",
+     "GfxDevice.cpp 必须把 InfoQueue 消息排空写进日志"),
+    (gfx_device, "GetNumStoredMessages",
+     "GfxDevice.cpp 缺少 ID3D12InfoQueue 消息读取"),
+    (main_cpp, "--debug-layer", "main.cpp 缺少 --debug-layer 开关"),
+    (main_cpp, "--no-assets", "main.cpp 缺少 --no-assets 开关"),
+    (app_cpp, "renderOptions_.skipAssets", "Win32App.cpp 没有把 --no-assets 传给渲染器"),
+    (shadow_cpp, "if (state_ != D3D12_RESOURCE_STATE_DEPTH_WRITE)",
+     "ShadowMap.cpp 必须跳过同态转换屏障（第一帧阴影图本来就是 DEPTH_WRITE）"),
+    (post_cpp, "复位成",
+     "PostProcess.cpp 必须把 HDR/Bloom/LDR 在帧末转回 RENDER_TARGET"),
+    (ibl_cpp, "toPixel",
+     "Ibl.cpp 必须把 IBL 贴图从 NON_PIXEL_SHADER_RESOURCE 转成 PIXEL_SHADER_RESOURCE"),
+)
+for text, token, hint in v032_rules:
+    if token not in text:
+        failures.append(f"{hint}（未找到 {token}）")
+
+# 1×1 默认贴图的 staging 曾经只分配 4 字节，却声明 RowPitch=256 —— 缓冲装不下一行
+if "BufferDesc(4)" in texture_loader:
+    failures.append("TextureLoader.cpp: 默认贴图 staging 仍是 BufferDesc(4)，"
+                    "1×1 的 footprint 也需要一整行（256 字节）")
+if not os.path.isfile(os.path.join(root, "tests", "test_texture_layout.cpp")):
+    failures.append("缺少 tests/test_texture_layout.cpp（mip 上传对齐的回归用例）")
+
 # 3. 八步判定顺序
 judge = read(os.path.join(root, "src", "core", "PhotoJudge.cpp"))
 positions = []
@@ -420,6 +470,8 @@ print(f"  [通过] HLSL 与 C++ 常量一致：FrameCB={frame_floats}，ObjectCB
       f"PostCB={post_floats}")
 print(f"  [通过] 离线资产：{model_count} 个模型 + 材质库 + HDRI；cgltf 未进入游戏源码")
 print("  [通过] D3D12 结构体成员大小写与真实 SDK 一致（Transition / Aliasing / UAV）")
+print("  [通过] 资产上传路径：mip offset 512 / rowPitch 256 对齐复用 TextureLayout.h，"
+      "--debug-layer 与 --no-assets 开关齐备")
 PY
 if [ $? -ne 0 ]; then FAIL=1; fi
 echo

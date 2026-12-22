@@ -53,6 +53,8 @@ public:
 
     UINT64 TotalTextureBytes() const { return totalBytes_; }
     UINT LoadedCount() const { return loadedCount_; }
+    // v0.3.2：校验失败被跳过的贴图数（不中断启动，材质退默认贴图）
+    UINT RejectedCount() const { return rejectedCount_; }
 
     // 资源根目录（= exe 同级的 assets），LoadDds 用相对路径拼接
     void SetRoot(const std::string& rootAssetsDir) { root_ = rootAssetsDir; }
@@ -74,6 +76,7 @@ private:
     TextureResource* equirect_ = nullptr;
     UINT64 totalBytes_ = 0;
     UINT loadedCount_ = 0;
+    UINT rejectedCount_ = 0;
 };
 
 // Radiance .hdr 解码（RGBE + 新式 RLE），输出线性 float RGBA

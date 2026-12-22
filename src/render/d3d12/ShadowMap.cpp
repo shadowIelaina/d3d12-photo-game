@@ -41,10 +41,14 @@ void ShadowMap::UpdateMatrices(const SceneDefinition& scene) {
 
 void ShadowMap::BeginPass(ID3D12GraphicsCommandList* list, GfxDevice& gfx) {
     if (!enabled_) return;
-    D3D12_RESOURCE_BARRIER barrier = TransitionBarrier(
-        gfx.ShadowMap(), state_, D3D12_RESOURCE_STATE_DEPTH_WRITE);
-    list->ResourceBarrier(1, &barrier);
-    state_ = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+    // 同态转换（DEPTH_WRITE → DEPTH_WRITE）是非法屏障，第一帧就会踩到：
+    // 阴影图创建时本来就是 DEPTH_WRITE，这里必须跳过
+    if (state_ != D3D12_RESOURCE_STATE_DEPTH_WRITE) {
+        D3D12_RESOURCE_BARRIER barrier = TransitionBarrier(
+            gfx.ShadowMap(), state_, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        list->ResourceBarrier(1, &barrier);
+        state_ = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+    }
 
     D3D12_CPU_DESCRIPTOR_HANDLE dsv = gfx.ShadowDsv();
     list->OMSetRenderTargets(0, nullptr, FALSE, &dsv);
@@ -58,6 +62,7 @@ void ShadowMap::BeginPass(ID3D12GraphicsCommandList* list, GfxDevice& gfx) {
 
 void ShadowMap::EndPass(ID3D12GraphicsCommandList* list, GfxDevice& gfx) {
     if (!enabled_) return;
+    if (state_ == D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE) return;
     D3D12_RESOURCE_BARRIER barrier =
         TransitionBarrier(gfx.ShadowMap(), D3D12_RESOURCE_STATE_DEPTH_WRITE,
                           D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);

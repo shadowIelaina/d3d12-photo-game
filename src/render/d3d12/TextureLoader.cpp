@@ -11,6 +11,8 @@
 #include <fstream>
 #include <new>
 
+#include "../TextureLayout.h"
+
 namespace lantern {
 namespace gfx {
 namespace {
@@ -37,29 +39,72 @@ bool ReadFileBytes(const std::string& path, std::vector<uint8_t>& out) {
 }
 
 // 计算某个 mip 的（未对齐）行字节数与行数
-void MipGeometry(DXGI_FORMAT format, UINT width, UINT height, UINT mip, UINT& rowBytes,
-                 UINT& rows) {
+// 把 DXGI 格式换算成块参数，再交给 TextureLayout.h 的纯算术实现
+bool BuildMipLayout(DXGI_FORMAT format, UINT width, UINT height, UINT mips,
+                    std::vector<MipPlacement>& out, uint64_t& totalBytes) {
+    if (format == DXGI_FORMAT_UNKNOWN) return false;
     UINT blockWidth = 1;
     UINT blockHeight = 1;
     UINT blockBytes = 4;
     FormatBlockSize(format, blockWidth, blockHeight, blockBytes);
-    const UINT w = width >> mip > 0 ? width >> mip : 1;
-    const UINT h = height >> mip > 0 ? height >> mip : 1;
-    const UINT blocksX = (w + blockWidth - 1) / blockWidth;
-    rows = (h + blockHeight - 1) / blockHeight;
-    rowBytes = blocksX * blockBytes;
+    return BuildMipPlacements(blockBytes, blockWidth, blockHeight, width, height, mips, out,
+                              totalBytes);
 }
 
-UINT64 TextureBytes(DXGI_FORMAT format, UINT width, UINT height, UINT mips) {
+// 文件里紧排（无行对齐）的总字节数：DDS 的像素段通常就是这么存的
+UINT64 TightPixelBytes(const std::vector<MipPlacement>& layout) {
     UINT64 total = 0;
-    for (UINT mip = 0; mip < mips; ++mip) {
-        UINT rowBytes = 0;
-        UINT rows = 0;
-        MipGeometry(format, width, height, mip, rowBytes, rows);
-        total += static_cast<UINT64>(AlignTo(rowBytes, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT)) *
-                 static_cast<UINT64>(rows);
+    for (const MipPlacement& item : layout) {
+        total += static_cast<UINT64>(item.rowBytes) * item.rows;
     }
     return total;
+}
+
+// 录制命令前的自检：把 D3D12 会在 Close() 里才报的东西提前查出来。
+// 返回 false 时 error 里是给日志看的明确原因，调用方跳过该贴图。
+bool ValidateLayout(const std::vector<MipPlacement>& layout, UINT mips, UINT64 totalBytes,
+                    UINT64 filePixelBytes, std::string& error) {
+    if (layout.size() != mips) {
+        error = "mip 数与布局不一致";
+        return false;
+    }
+    UINT64 tight = 0;
+    for (size_t mip = 0; mip < layout.size(); ++mip) {
+        const MipPlacement& item = layout[mip];
+        if (item.offset % D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT != 0) {
+            error = "mip " + std::to_string(mip) + " 的 footprint.Offset（" +
+                    std::to_string(item.offset) + "）不是 " +
+                    std::to_string(D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT) + " 的整数倍";
+            return false;
+        }
+        if (item.rowPitch % D3D12_TEXTURE_DATA_PITCH_ALIGNMENT != 0) {
+            error = "mip " + std::to_string(mip) + " 的 RowPitch（" +
+                    std::to_string(item.rowPitch) + "）不是 " +
+                    std::to_string(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT) + " 的整数倍";
+            return false;
+        }
+        if (item.rowBytes > item.rowPitch) {
+            error = "mip " + std::to_string(mip) + " 行字节超过 RowPitch";
+            return false;
+        }
+        if (item.width == 0 || item.height == 0 || item.rows == 0) {
+            error = "mip " + std::to_string(mip) + " 尺寸为 0";
+            return false;
+        }
+        if (item.offset + item.bytes > totalBytes) {
+            error = "mip " + std::to_string(mip) + " 超出 staging 缓冲（需要 " +
+                    std::to_string(item.offset + item.bytes) + "，实际 " +
+                    std::to_string(totalBytes) + "）";
+            return false;
+        }
+        tight += static_cast<UINT64>(item.rowBytes) * item.rows;
+    }
+    if (filePixelBytes < tight) {
+        error = "DDS 像素数据不足（文件 " + std::to_string(filePixelBytes) + " 字节，头部算出来需要 " +
+                std::to_string(tight) + " 字节）";
+        return false;
+    }
+    return true;
 }
 
 } // namespace
@@ -106,7 +151,11 @@ TextureResource TextureLoader::CreateSolid(GfxDevice& gfx, UINT r, UINT g, UINT 
                   "CreateCommittedResource(DefaultTexture)");
 
     ComPtr<ID3D12Resource> staging;
-    const D3D12_RESOURCE_DESC stagingDesc = BufferDesc(4);
+    // staging 必须容得下"一行 = RowPitch(256) 字节"，不是 4 字节：
+    // 1×1 的 footprint 也要 256 字节的行宽（并且整体 512 对齐）
+    const UINT64 stagingBytes = AlignUp64(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT,
+                                         D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
+    const D3D12_RESOURCE_DESC stagingDesc = BufferDesc(stagingBytes);
     const D3D12_HEAP_PROPERTIES uploadHeap = HeapProps(D3D12_HEAP_TYPE_UPLOAD);
     ThrowIfFailed(gfx.Device()->CreateCommittedResource(
                       &uploadHeap, D3D12_HEAP_FLAG_NONE, &stagingDesc,
@@ -114,6 +163,7 @@ TextureResource TextureLoader::CreateSolid(GfxDevice& gfx, UINT r, UINT g, UINT 
                   "CreateCommittedResource(DefaultTextureStaging)");
     void* mapped = nullptr;
     ThrowIfFailed(staging->Map(0, nullptr, &mapped), "Map(DefaultTexture)");
+    std::memset(mapped, 0, static_cast<size_t>(stagingBytes));
     std::memcpy(mapped, pixel, 4);
     staging->Unmap(0, nullptr);
 
@@ -131,6 +181,10 @@ TextureResource TextureLoader::CreateSolid(GfxDevice& gfx, UINT r, UINT g, UINT 
         src.PlacedFootprint.Footprint.Height = 1;
         src.PlacedFootprint.Footprint.Depth = 1;
         src.PlacedFootprint.Footprint.RowPitch = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;
+        log::Info("  默认贴图上传：%s（1x1，offset=0，rowPitch=%u，格式 %d，staging=%llu B，"
+                  "SRV %u）",
+                  debugName, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT, static_cast<int>(texture.format),
+                  static_cast<unsigned long long>(stagingBytes), srvIndex);
         list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
         const D3D12_RESOURCE_BARRIER barrier = TransitionBarrier(
             texture.resource.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
@@ -179,10 +233,46 @@ TextureResource* TextureLoader::UploadDds(GfxDevice& gfx, const std::string& pat
     if (mips == 0) mips = 1;
     const DXGI_FORMAT format = static_cast<DXGI_FORMAT>(ReadU32(fileBytes, 128));
     const size_t dataOffset = 148;
+    log::Info("DDS 头：%s（%ux%u，格式 %d，%u mip，文件 %llu 字节，像素段偏移 %zu）", path.c_str(),
+              width, height, static_cast<int>(format), mips,
+              static_cast<unsigned long long>(fileBytes.size()), dataOffset);
     if (width == 0 || height == 0 || fileBytes.size() <= dataOffset) {
-        log::Warn("DDS 头部尺寸异常：%s", path.c_str());
+        log::Error("贴图校验失败，跳过该资产：%s（DDS 头部尺寸异常：%ux%u，%zu 字节）", path.c_str(),
+                   width, height, fileBytes.size());
+        ++rejectedCount_;
         return nullptr;
     }
+
+    // 先算布局再校验：把 D3D12 会在 Close() 才报的非法参数提前拦住
+    std::vector<MipPlacement> layout;
+    uint64_t stagingBytes = 0;
+    if (!BuildMipLayout(format, width, height, mips, layout, stagingBytes)) {
+        log::Error("贴图校验失败，跳过该资产：%s（无法计算 mip 布局：格式 %d，%ux%u，%u mip）",
+                   path.c_str(), static_cast<int>(format), width, height, mips);
+        ++rejectedCount_;
+        return nullptr;
+    }
+    const UINT64 filePixelBytes = fileBytes.size() - dataOffset;
+    std::string layoutError;
+    if (!ValidateLayout(layout, mips, stagingBytes, filePixelBytes, layoutError)) {
+        log::Error("贴图校验失败，跳过该资产：%s：%s", path.c_str(), layoutError.c_str());
+        ++rejectedCount_;
+        return nullptr;
+    }
+
+    for (size_t mip = 0; mip < layout.size(); ++mip) {
+        const MipPlacement& item = layout[mip];
+        log::Info("  贴图 mip %zu/%u：%ux%u，rowBytes %u，rowPitch %u，rows %u，footprint.offset %llu"
+                  "（%s），格式 %d，depth 1",
+                  mip, mips, item.width, item.height, item.rowBytes, item.rowPitch, item.rows,
+                  static_cast<unsigned long long>(item.offset),
+                  item.offset % D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT == 0 ? "512 对齐" : "未对齐",
+                  static_cast<int>(format));
+    }
+    log::Info("  贴图总字节：staging %llu（512 对齐），文件像素段 %llu，紧排需求 %llu", 
+              static_cast<unsigned long long>(stagingBytes),
+              static_cast<unsigned long long>(filePixelBytes),
+              static_cast<unsigned long long>(TightPixelBytes(layout)));
 
     auto* texture = new TextureResource();
     texture->format = format;
@@ -199,8 +289,7 @@ TextureResource* TextureLoader::UploadDds(GfxDevice& gfx, const std::string& pat
                       IID_PPV_ARGS(&texture->resource)),
                   "CreateCommittedResource(Texture)");
 
-    // 上传暂存：按 mip 逐级对齐到 256 字节行宽
-    const UINT64 stagingBytes = TextureBytes(format, width, height, mips);
+    // 上传暂存：行宽 256 对齐、每个 mip 起点 512 对齐（见 TextureLayout.h 的 MipPlacement）
     ComPtr<ID3D12Resource> staging;
     const D3D12_RESOURCE_DESC stagingDesc = BufferDesc(stagingBytes);
     const D3D12_HEAP_PROPERTIES uploadHeap = HeapProps(D3D12_HEAP_TYPE_UPLOAD);
@@ -210,62 +299,53 @@ TextureResource* TextureLoader::UploadDds(GfxDevice& gfx, const std::string& pat
                   "CreateCommittedResource(TextureStaging)");
     void* mapped = nullptr;
     ThrowIfFailed(staging->Map(0, nullptr, &mapped), "Map(TextureStaging)");
+    std::memset(mapped, 0, static_cast<size_t>(stagingBytes));
 
     const uint8_t* src = fileBytes.data() + dataOffset;
-    const uint8_t* srcEnd = fileBytes.data() + fileBytes.size();
-    UINT64 offset = 0;
+    // 文件像素段是紧排的（无行对齐），按 mip 顺序逐行搬到对齐后的 staging
     UINT64 sourceCursor = 0;
-    bool overflow = false;
-    for (UINT mip = 0; mip < mips; ++mip) {
-        UINT rowBytes = 0;
-        UINT rows = 0;
-        MipGeometry(format, width, height, mip, rowBytes, rows);
-        const UINT dstPitch = AlignTo(rowBytes, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
-        for (UINT row = 0; row < rows; ++row) {
-            if (src + sourceCursor + rowBytes > srcEnd) {
-                overflow = true;
-                break;
-            }
-            std::memcpy(static_cast<uint8_t*>(mapped) + offset + static_cast<UINT64>(row) * dstPitch,
-                        src + sourceCursor, rowBytes);
-            sourceCursor += rowBytes;
+    for (size_t mip = 0; mip < layout.size(); ++mip) {
+        const MipPlacement& item = layout[mip];
+        for (UINT row = 0; row < item.rows; ++row) {
+            std::memcpy(static_cast<uint8_t*>(mapped) + item.offset +
+                            static_cast<UINT64>(row) * item.rowPitch,
+                        src + sourceCursor, item.rowBytes);
+            sourceCursor += item.rowBytes;
         }
-        if (overflow) break;
-        offset += static_cast<UINT64>(dstPitch) * rows;
     }
     staging->Unmap(0, nullptr);
-    if (overflow) {
-        log::Warn("DDS 像素数据不足（文件被截断？）：%s", path.c_str());
-        texture->resource.Reset();
-        delete texture;
-        return nullptr;
-    }
 
     gfx.Immediate([&](ID3D12GraphicsCommandList* list) {
-        UINT64 mipOffset = 0;
-        for (UINT mip = 0; mip < mips; ++mip) {
-            UINT rowBytes = 0;
-            UINT rows = 0;
-            MipGeometry(format, width, height, mip, rowBytes, rows);
-            const UINT dstPitch = AlignTo(rowBytes, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
+        for (size_t mip = 0; mip < layout.size(); ++mip) {
+            const MipPlacement& item = layout[mip];
 
             D3D12_TEXTURE_COPY_LOCATION dst{};
             dst.pResource = texture->resource.Get();
             dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-            dst.SubresourceIndex = mip;
+            dst.SubresourceIndex = static_cast<UINT>(mip);
 
             D3D12_TEXTURE_COPY_LOCATION srcLoc{};
             srcLoc.pResource = staging.Get();
             srcLoc.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-            srcLoc.PlacedFootprint.Offset = mipOffset;
+            srcLoc.PlacedFootprint.Offset = item.offset;
             srcLoc.PlacedFootprint.Footprint.Format = format;
-            srcLoc.PlacedFootprint.Footprint.Width = width >> mip > 0 ? width >> mip : 1;
-            srcLoc.PlacedFootprint.Footprint.Height = height >> mip > 0 ? height >> mip : 1;
+            srcLoc.PlacedFootprint.Footprint.Width = item.width;
+            srcLoc.PlacedFootprint.Footprint.Height = item.height;
             srcLoc.PlacedFootprint.Footprint.Depth = 1;
-            srcLoc.PlacedFootprint.Footprint.RowPitch = dstPitch;
+            srcLoc.PlacedFootprint.Footprint.RowPitch = item.rowPitch;
 
+            // 提交前再确认一次类型与对齐：这三条是 Close() 会返回 E_INVALIDARG 的硬要求
+            if (srcLoc.Type != D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT ||
+                dst.Type != D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX ||
+                srcLoc.PlacedFootprint.Offset % D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT != 0 ||
+                srcLoc.PlacedFootprint.Footprint.RowPitch % D3D12_TEXTURE_DATA_PITCH_ALIGNMENT != 0) {
+                log::Error("内部错误：mip %zu 的拷贝描述在提交时仍不合法（offset %llu，rowPitch %u），"
+                           "已跳过后续 mip：%s",
+                           mip, static_cast<unsigned long long>(srcLoc.PlacedFootprint.Offset),
+                           srcLoc.PlacedFootprint.Footprint.RowPitch, path.c_str());
+                break;
+            }
             list->CopyTextureRegion(&dst, 0, 0, 0, &srcLoc, nullptr);
-            mipOffset += static_cast<UINT64>(dstPitch) * rows;
         }
         const D3D12_RESOURCE_BARRIER barrier = TransitionBarrier(
             texture->resource.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
@@ -277,8 +357,9 @@ TextureResource* TextureLoader::UploadDds(GfxDevice& gfx, const std::string& pat
     totalBytes_ += stagingBytes;
     ++loadedCount_;
     loaded_.push_back(texture);
-    log::Info("贴图加载：%s（%ux%u，%u mip，格式 %d，%llu KB）", path.c_str(), width, height, mips,
-              static_cast<int>(format),
+    log::Info("贴图加载完成：%s（%ux%u，%u mip，格式 %d，%llu KB，SRV 屏障 COPY_DEST → "
+              "PIXEL_SHADER_RESOURCE 已提交）",
+              path.c_str(), width, height, mips, static_cast<int>(format),
               static_cast<unsigned long long>(stagingBytes / 1024));
     return texture;
 }
@@ -399,6 +480,10 @@ TextureResource* TextureLoader::UploadFloatEquirect(GfxDevice& gfx, UINT width, 
         srcLoc.PlacedFootprint.Footprint.Height = height;
         srcLoc.PlacedFootprint.Footprint.Depth = 1;
         srcLoc.PlacedFootprint.Footprint.RowPitch = dstPitch;
+        log::Info("  等距柱状上传：offset 0（512 对齐），rowPitch %u（256 对齐），%ux%u，格式 %d，"
+                  "staging %llu B，屏障 COPY_DEST → NON_PIXEL_SHADER_RESOURCE",
+                  dstPitch, width, height, static_cast<int>(format),
+                  static_cast<unsigned long long>(stagingBytes));
         list->CopyTextureRegion(&dst, 0, 0, 0, &srcLoc, nullptr);
         const D3D12_RESOURCE_BARRIER barrier =
             TransitionBarrier(texture->resource.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
@@ -428,6 +513,7 @@ void TextureLoader::Shutdown() {
     }
     totalBytes_ = 0;
     loadedCount_ = 0;
+    rejectedCount_ = 0;
 }
 
 // -----------------------------------------------------------------------------

@@ -19,8 +19,10 @@ class Win32App {
 public:
     // noImgui = true 时跳过全部 ImGui 初始化与渲染，只保留窗口与场景
     // ibl/shadow/bloom/fxaa 用于答辩时逐层拆管线；assetsRoot 为空则用 exe 同级 assets
+    // debugLayer = true 会在设备创建前启用 D3D12 调试层并把 InfoQueue 消息写进日志
+    // skipAssets = true 完全不读 assets/，用程序化灰盒跑完整帧
     int Run(HINSTANCE instance, int showCmd, bool noImgui, bool ibl, bool shadow, bool bloom,
-            bool fxaa, const std::string& assetsRoot);
+            bool fxaa, bool debugLayer, bool skipAssets, const std::string& assetsRoot);
 
 private:
     static LRESULT CALLBACK StaticWndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
@@ -52,7 +54,8 @@ private:
     bool capturingMouse_ = false;
     bool uiReady_ = false;          // ImGui 上下文就绪后才允许转发窗口消息
     bool noImgui_ = false;          // --no-imgui：完全跳过 ImGui
-    gfx::Renderer::Options renderOptions_;  // --no-ibl / --no-shadow / --no-bloom / --no-fxaa
+    bool debugLayer_ = false;       // --debug-layer：设备创建前启用 D3D12 调试层
+    gfx::Renderer::Options renderOptions_;  // --no-ibl / --no-shadow / --no-bloom / --no-fxaa / --no-assets
     std::string assetsRoot_;        // --assets，默认 exe 同级 assets
     AppSettings settings_;          // 键位 / 灵敏度 / 肩偏移 / 臂长（lantern.ini）
     int lastKeyDownVk_ = -1;        // 最近一次按键，用于重绑定

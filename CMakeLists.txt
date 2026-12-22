@@ -5,7 +5,7 @@
 #   tools/asset_bake：离线资产烘焙工具（cgltf 只进这里，不进游戏 exe）
 # =============================================================================
 cmake_minimum_required(VERSION 3.20)
-project(LanternPhotographer VERSION 0.3.1 LANGUAGES CXX)
+project(LanternPhotographer VERSION 0.3.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -55,9 +55,11 @@ if(LANTERN_BUILD_TESTS)
         tests/test_camera.cpp
         tests/test_settings.cpp
         tests/test_scene_data.cpp
+        tests/test_texture_layout.cpp
     )
     target_link_libraries(lantern_logic_tests PRIVATE lantern_core)
-    target_include_directories(lantern_logic_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+    target_include_directories(lantern_logic_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests
+                                                          ${CMAKE_CURRENT_SOURCE_DIR}/src/render)
     enable_testing()
     add_test(NAME lantern_logic_tests COMMAND lantern_logic_tests)
 endif()
