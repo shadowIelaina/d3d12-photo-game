@@ -6,7 +6,8 @@
 #   2. 文本规则：头文件存在、花括号平衡、UTF-8 合法、无 TODO；
 #   3. 需求关键词覆盖：交换链/深度/描述符堆/根签名/PSO/Fence/resize；
 #   4. 八步判定顺序、HLSL 与 C++ 常量数量一致；
-#   5. 启动游戏.bat 的结构检查（编码、行尾、提示行形式）。
+#   5. D3D12 结构体成员大小写（.Uav 这类误写必须失败，v0.3.1 新增）；
+#   6. 启动游戏.bat 的结构检查（编码、行尾、提示行形式）。
 # 注意：这只证明"能通过语法检查"，不代表能在 Windows 上编译或运行。
 # =============================================================================
 set -u
@@ -262,6 +263,39 @@ env_dir = os.path.join(assets_dir, "env")
 if not (os.path.isdir(env_dir) and any(n.lower().endswith(".hdr") for n in os.listdir(env_dir))):
     failures.append("缺少 assets/env/*.hdr（IBL 的 HDRI 或程序化降级都不该省掉资产检查）")
 
+# 11. D3D12 结构体成员大小写必须与真实 Windows SDK 一致（v0.3.1 回归）
+#     v0.3.0 曾把 D3D12_RESOURCE_BARRIER 的联合体成员写成 .Uav，
+#     真实 SDK 是全大写 UAV，Windows 上直接 C2039；而模拟头也写成 Uav，
+#     于是 Linux 静态检查全绿、Windows 编译失败。这里双向卡住。
+d3d_scan = []
+for scan_base in (os.path.join(root, "src"), os.path.join(root, "tools", "sdk_mock")):
+    for dirpath, _, names in os.walk(scan_base):
+        if os.sep + "third_party" in dirpath:
+            continue
+        for name in names:
+            if name.endswith((".cpp", ".h", ".hlsli", ".hlsl")):
+                d3d_scan.append(os.path.join(dirpath, name))
+
+# 已知的真实 SDK 成员全大写，写成混合大小写一定编译不过
+bad_member_access = re.compile(
+    r"\.\s*(Uav|uAV|uav|Dsv|DsV|DSv|Rtv|Cbv|Srv|Aliaslng|Transltion|Resouce|Resourse)\b")
+for path in d3d_scan:
+    code_only = re.sub(r'//[^\n]*', '', read(path))
+    for match in bad_member_access.finditer(code_only):
+        line = code_only.count("\n", 0, match.start()) + 1
+        failures.append("%s:%d: 成员写法 `%s` 与真实 SDK 不符（D3D12_RESOURCE_BARRIER 用全大写 UAV）"
+                        % (os.path.relpath(path, root), line, match.group(0)))
+
+mock_text = read(os.path.join(root, "tools", "sdk_mock", "d3d12.h"))
+for token in ("D3D12_RESOURCE_TRANSITION_BARRIER Transition;",
+              "D3D12_RESOURCE_ALIASING_BARRIER Aliasing;",
+              "D3D12_RESOURCE_UAV_BARRIER UAV;"):
+    if token not in mock_text:
+        failures.append("tools/sdk_mock/d3d12.h: D3D12_RESOURCE_BARRIER 联合体缺少 `%s`"
+                        "（必须与真实 SDK 逐字一致）" % token)
+if "barrier.UAV.pResource" not in common:
+    failures.append("D3D12Common.h: UavBarrier 必须写 barrier.UAV.pResource")
+
 # 3. 八步判定顺序
 judge = read(os.path.join(root, "src", "core", "PhotoJudge.cpp"))
 positions = []
@@ -385,6 +419,7 @@ print("  [通过] 着色器 5 个文件与入口点齐全，pass 顺序：阴影
 print(f"  [通过] HLSL 与 C++ 常量一致：FrameCB={frame_floats}，ObjectCB={object_floats}，"
       f"PostCB={post_floats}")
 print(f"  [通过] 离线资产：{model_count} 个模型 + 材质库 + HDRI；cgltf 未进入游戏源码")
+print("  [通过] D3D12 结构体成员大小写与真实 SDK 一致（Transition / Aliasing / UAV）")
 PY
 if [ $? -ne 0 ]; then FAIL=1; fi
 echo

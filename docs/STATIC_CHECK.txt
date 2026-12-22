@@ -26,6 +26,7 @@
   [通过] 着色器 5 个文件与入口点齐全，pass 顺序：阴影 → 主 pass → 后处理
   [通过] HLSL 与 C++ 常量一致：FrameCB=76，ObjectCB=24，PostCB=12
   [通过] 离线资产：6 个模型 + 材质库 + HDRI；cgltf 未进入游戏源码
+  [通过] D3D12 结构体成员大小写与真实 SDK 一致（Transition / Aliasing / UAV）
 
 [3/4] 启动脚本结构检查（启动游戏.bat + tools/msg）
   五个错误分支的实际内容（逐行核对）：

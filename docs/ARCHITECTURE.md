@@ -1,4 +1,4 @@
-# 架构设计说明（v0.3.0）
+# 架构设计说明（v0.3.1）
 
 本文记录「提灯者」的技术选型、分层、数据流与关键取舍，
 供四位场景作者、全栈工程师和答辩评审对照实现。
@@ -7,6 +7,13 @@
 > **CBV b0 + 根常量 b1 + 后处理 b2 + PBR/IBL/阴影/Bloom/ACES/FXAA + 离线烘焙资产**。
 > 外部契约（`GameSession`、`SceneDefinition`、八步判定、状态机）保持兼容，只增不改。
 > 本文 ADR-5 / ADR-6 已按新方案重写，ADR-9～ADR-12 为 v0.3.0 新增。
+>
+> **v0.3.1 只修一处编译错误 + 补防回归检查，架构不变**：
+> `D3D12_RESOURCE_BARRIER` 的联合体成员在真实 SDK 是全大写 `UAV`，
+> v0.3.0 写成 `.Uav`，而 `tools/sdk_mock/d3d12.h` 也写成 `Uav`，
+> 两处一致导致 Linux 模拟检查全绿、Windows 编译失败。
+> 已在源码与 mock 双向修正，并在 `tools/static_check.sh` 新增"成员大小写"规则。
+> 教训写进 ADR-11 的取舍段：**模拟 SDK 是手抄的，它和被检代码可能一起错**。
 
 ---
 
@@ -158,6 +165,12 @@
 - **取舍**：改素材要重跑 `tools/bake_assets.sh`；`.lmesh/.lmat` 是自定义格式，
   必须在 `INTERFACES.md` 里写清楚（尺寸校验由 `SceneAssets.cpp` 和
   `tools/verify_assets.py` 双向把关）。
+- **v0.3.1 教训**：`tools/sdk_mock/d3d12.h` 与游戏源码是"手抄 SDK"的两份代码，
+  它们**可能一起写错**——v0.3.0 的 `barrier.Uav` 就是这样漏过 Linux 检查、
+  直到 Windows CI 编译才炸的。防线因此改成三层：
+  ① 重大结构体成员名在 `static_check.sh` 里逐字断言（`Transition`/`Aliasing`/`UAV`）；
+  ② 源码与 mock 中出现 `.Uav`/`.DsV`/`.Rtv` 一类错误大小写即失败；
+  ③ Windows CI 编译闸门兜底。**模拟头永远不能替代真实 SDK 编译**。
 
 ### ADR-12：后处理链固定顺序，每步显式屏障
 
@@ -437,7 +450,7 @@ score = 30 + 10*distanceQ + 15*azimuthQ + 20*coverageQ + 20*timingQ + 5*centerQ
 4. **日志与诊断**：`lantern.log` 记录启动/设备/资产/每帧阶段；
    未捕获异常写 `lantern.dmp` 并用 dbghelp 把调用栈符号化追加到日志；
    失败弹窗给出 HRESULT 与着色器行列号。`--no-imgui` 可在 ImGui 崩溃时排除 UI。
-5. **版本管理**：交付包命名 `lantern-photographer-v0.3.0.zip`，源码目录保留 `docs/`；
+5. **版本管理**：交付包命名 `lantern-photographer-v0.3.1.zip`，源码目录保留 `docs/`；
    `build/` 不入包。按要求**未推送任何远程仓库**。
 
 ---

@@ -121,11 +121,13 @@ inline D3D12_RESOURCE_BARRIER TransitionBarrier(ID3D12Resource* resource,
 }
 
 // UAV 之间没有状态变化，但仍需要 UAV 屏障让驱动知道写完了
+// 注意：真实 SDK 里这个联合体成员是全大写 UAV（D3D12_RESOURCE_UAV_BARRIER），
+// 写成 .Uav 在 Linux 的模拟头下能过、在 Windows 上必然 C2039，v0.3.1 已修。
 inline D3D12_RESOURCE_BARRIER UavBarrier(ID3D12Resource* resource) {
     D3D12_RESOURCE_BARRIER barrier{};
     barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
     barrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
-    barrier.Uav.pResource = resource;
+    barrier.UAV.pResource = resource;
     return barrier;
 }
 

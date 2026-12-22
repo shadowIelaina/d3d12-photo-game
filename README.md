@@ -3,10 +3,16 @@
 
 # 提灯者 · 摄影灰盒垂直切片
 
-> 四人小组期末项目「拍照游戏」的 v0.3.0：玩法闭环 + **PBR/IBL/阴影/Bloom/ACES/FXAA 渲染管线**
+> 四人小组期末项目「拍照游戏」的 v0.3.1：玩法闭环 + **PBR/IBL/阴影/Bloom/ACES/FXAA 渲染管线**
 > + 离线烘焙的 glTF 资产。目标是先跑通一条完整链路：
 > **进场景 → 走到定点机位 → 进入拍照 → 出分 → 重拍**，
 > 后续四位场景作者在同一套 `SceneDefinition` / `GameSession` 框架上各自扩展场景。
+>
+> **v0.3.1 只修一处真实编译错误 + 加防回归检查**，玩法与渲染设计零改动：
+> `D3D12_RESOURCE_BARRIER` 的联合体成员在真实 Windows SDK 里是全大写 **`UAV`**，
+> v0.3.0 写成了 `barrier.Uav.pResource`；而 `tools/sdk_mock` 也跟着写成 `Uav`，
+> 于是 Linux 静态检查全绿、Windows CI 编译阶段报 C2039。
+> 详见 3.7 节，检查规则见 5.1 节。
 
 ---
 
@@ -18,7 +24,7 @@
 | P0 渲染地基（CBV b0 + 根常量 b1 + 后处理 b2、PBR、IBL、阴影、Bloom/ACES/FXAA） | **代码完成，仅通过模拟 SDK 语法 + 常量对齐检查** | 14 个渲染/入口文件通过 `g++ -fsyntax-only`，见 [STATIC_CHECK.txt](docs/STATIC_CHECK.txt) |
 | P1 资产管线（离线烘焙 cgltf → .lmesh/.lmat/.dds，6 个道具 + 3 套材质接入） | **工具在本机实际跑通**，产物做格式与预算校验 | `tools/verify_assets.py` 通过：140k 三角形、21 draw call、显存估算 115.8 MB |
 | P2 程序化提灯者升级（造型 + 发光呼吸 + 光环自转，仍为零骨骼） | **已完成并由测试覆盖** | 4 个零件、名字与摆幅权重不变，只改造型参数与渲染侧脉动 |
-| Windows + VS2022 实机编译 / 运行 | **没做**：当前环境是 Linux，无法运行 D3D12 | 新增的渲染代码从未在 Windows 上编译过，见下文「实机验证边界」 |
+| Windows + VS2022 实机编译 / 运行 | **CI 已跑到 Windows 编译阶段并抓到 1 个真实错误**（`barrier.Uav` → `Uav` 大小写，v0.3.1 已修）；**运行与画面仍未验证**：本机是 Linux，没有 GPU 跑过 D3D12 | 见下文「实机验证边界」与 3.7 节 |
 | 运行期诊断 | **保留**：`lantern.log` + 退出码 + 失败弹窗 + `lantern.dmp` | 窗口闪退时按第 4 节排查 |
 
 **实机验证边界（如实写）**：
@@ -408,6 +414,54 @@ python3 tools/verify_assets.py
 | 接 4-6 个道具 | 接了 **6 个**：large_iron_gate / street_lamp_01 / tree_stump_01 ×2 / dead_quiver_trunk / stone_fire_pit / wooden_lantern_01 | 7 个实例、21 draw call（含地标合并、光圈、角色 4 件） |
 | 材质 2-3 套 | 3 套：PavingStones070 / Wood051 / Rock030 | 地台、方柱、台阶各一套 |
 
+### 3.7 v0.3.1 修的真实编译错误：`barrier.Uav` → `barrier.UAV`
+
+**现象**：CI 的 Windows 编译阶段（`windows-2022` + VS2022）在
+`src/render/d3d12/D3D12Common.h(128)` 报成员不存在。
+
+**根因**：`D3D12_RESOURCE_BARRIER` 是一个带匿名联合体的结构体，
+真实 Windows SDK 的三个联合体成员是
+`Transition` / `Aliasing` / **`UAV`** —— 只有 UAV 是全大写，因为它是缩写。
+v0.3.0 按"驼峰"习惯写成了 `barrier.Uav.pResource`。
+
+**为什么 Linux 静态检查没拦住**：检查用的 `tools/sdk_mock/d3d12.h` 是手写的最小声明，
+当时也写成了 `D3D12_RESOURCE_UAV_BARRIER Uav;`。**模拟头和源码同时错成一样**，
+`g++ -fsyntax-only` 自然全绿。这类"mock 与被测代码共享同一个错误"的盲区，
+是 v0.3.0 静态检查唯一的系统性漏洞。
+
+**修复（3 处）**：
+
+1. `src/render/d3d12/D3D12Common.h`：`barrier.Uav.pResource` → `barrier.UAV.pResource`；
+2. `tools/sdk_mock/d3d12.h`：联合体成员改成 `UAV`，同时补上真实 SDK 里缺的两个成员
+   `Aliasing`（`D3D12_RESOURCE_ALIASING_BARRIER`，含 `pResourceBefore/After`），
+   以及 RTV/DSV/UAV 描述符里真实存在的 `Texture2D` 联合体分支，
+   避免下次写 `desc.Texture2D` 时又踩"mock 没有"的坑；
+3. `tools/static_check.sh` 新增规则（见 5.1），**双向**卡住这类问题：
+   - 源码与 mock 里出现 `.Uav` / `.DsV` / `.Rtv` / `.Cbv` / `.Srv` 等错误大小写 → 失败；
+   - mock 的 `D3D12_RESOURCE_BARRIER` 必须逐字包含
+     `D3D12_RESOURCE_TRANSITION_BARRIER Transition;` /
+     `D3D12_RESOURCE_ALIASING_BARRIER Aliasing;` /
+     `D3D12_RESOURCE_UAV_BARRIER UAV;` → 少一个就失败；
+   - `D3D12Common.h` 里必须出现 `barrier.UAV.pResource` → 否则失败。
+
+**同时做了一次全局核对**：把 `src/render/d3d12/*` 里所有
+`.大写开头` 的成员访问（去重后约 200 个）逐个对照真实 SDK 头文件核对过
+——`Transition` / `StateBefore` / `StateAfter` / `Subresource`、`Aliasing`、
+`SampleDesc` / `DepthOrArraySize` / `MipLevels` / `Layout`、
+`RTVFormats` / `DSVFormat`、`BlendState` / `RasterizerState` / `DepthStencilState` 及其子字段、
+静态采样器的 `AddressU/V/W` / `ComparisonFunc` / `BorderColor` / `MaxAnisotropy`、
+根参数的 `ParameterType` / `DescriptorTable` / `Constants` / `ShaderVisibility`、
+描述符范围的 `RangeType` / `BaseShaderRegister` / `OffsetInDescriptorsFromTableStart`、
+`D3D12_TEXTURE_COPY_LOCATION` 的 `PlacedFootprint` / `SubresourceIndex`、
+`FOOTPRINT` 的 `RowPitch`、`VIEW_DESC` 的 `Shader4ComponentMapping` / `ViewDimension`
+等，**其余全部一致，只有 `.Uav` 这一处错**。
+注意 `UavBarrier()` / `kSrvUav*` / `WriteUavTexture2DArray()` 是项目自己的标识符
+（驼峰风格），不属于 SDK 成员，不受该规则约束。
+
+**顺带证明 mock 也是错的**：把 `.UAV` 改回 `.Uav` 后，12 个渲染文件立刻语法失败
+（mock 里只有 `UAV` 了）；把 mock 改回 `Uav` 而源码保持 `.UAV`，同样 12 个失败。
+两个方向都验证过，见 5.1 节的自检记录。
+
 ## 4. 出问题先看 lantern.log 与退出码
 
 程序会在 **exe 同目录**（`build\Release\lantern.log`）写一份覆盖式的运行日志，
@@ -573,10 +627,25 @@ Linux（Debian 13，g++ 14.2.0）实际运行：
 - HLSL 与 C++ 常量一致（FrameCB = 76 float = 304 B，ObjectCB = 24 DWORD，
   PostCB = 12 DWORD）；
 - `cgltf` 只出现在 `tools/asset_bake/`，游戏源码里搜不到；
-- 资产齐备：6 个模型 + 材质库 + HDRI。
+- 资产齐备：6 个模型 + 材质库 + HDRI；
+- **v0.3.1 新增：D3D12 结构体成员大小写规则**——
+  源码与 mock 里出现 `.Uav` / `.DsV` / `.Rtv` / `.Cbv` / `.Srv` 等错误大小写即失败；
+  mock 的 `D3D12_RESOURCE_BARRIER` 必须逐字含 `Transition` / `Aliasing` / `UAV` 三个成员；
+  `D3D12Common.h` 里必须出现 `barrier.UAV.pResource`。
+
+新规则的自检（两个方向都试过，都用临时备份还原）：
+
+| 人为制造的回归 | 静态检查结果 |
+|---|---|
+| 源码写回 `barrier.Uav.pResource` | **失败**：`D3D12Common.h:130: 成员写法 '.Uav' 与真实 SDK 不符` + `UavBarrier 必须写 barrier.UAV.pResource`，另有 12 个渲染文件语法失败 |
+| mock 写回 `D3D12_RESOURCE_UAV_BARRIER Uav;` | **失败**：`sdk_mock/d3d12.h: D3D12_RESOURCE_BARRIER 联合体缺少 'D3D12_RESOURCE_UAV_BARRIER UAV;'`，另有 12 个渲染文件语法失败 |
+| 恢复正确写法 | **通过**（本文件 5.1 的正常结果即还原后的输出） |
 
 **该检查不能替代 Windows 实机编译**：`Win32App.cpp`、ImGui 的 DX12/Win32 后端、
 真实 SDK 的枚举/宏差异、HLSL 真实编译与 GPU 运行行为都未覆盖。
+v0.3.0 的 `.Uav` 事故正是从"mock 与源码一起写错"这个缝隙漏过去的，
+v0.3.1 补上了成员大小写这一条，但**仍然不能证明 mock 与真实 SDK 逐字段等价**
+（例如结构体尺寸、枚举取值、接口虚函数顺序都可能抄错）。
 `Win32App.cpp` 因为用了 `std::ifstream(std::wstring)`（MSVC 支持、libstdc++ 不支持）
 无法在 Linux 上做语法检查，这一条始终是"未验证"。
 
@@ -656,7 +725,8 @@ Explore/Aim/Result --P--> Pause --P--> 回到挂起前的状态
 
 | 风险 | 现状 | 后续方案 |
 |---|---|---|
-| **新渲染管线未在 Windows 实机验证** | Linux 无 D3D12：14 个渲染/入口文件只通过模拟 SDK 的 `-fsyntax-only`，从未真机编译过 | 第一位有 Windows 环境的同学先跑 3.1 节；重点看 5 个着色器的 `D3DCompile` 报错、根签名/描述符堆创建、`CreateComputePSO` |
+| **模拟 SDK 与真实 SDK 仍可能不一致** | v0.3.1 修了 `.Uav`（mock 与源码一起写错）并加了成员大小写检查；但 mock 的结构体尺寸、枚举取值、接口虚函数顺序都还是手抄的 | 成员大小写已由 `static_check.sh` 卡住；其余项只能靠 Windows CI 编译闸门。更彻底的做法是用真实 SDK 头做 `-fsyntax-only`（需要 Windows 或 wine + MSVC STL） |
+| **新渲染管线未在 Windows 实机验证** | Windows CI 已跑到编译阶段并抓到 1 个错误（v0.3.1 已修）；**运行与画面从未验证**，Linux 无 GPU 跑 D3D12 | 编译绿了之后，第一位有 Windows 环境的同学先跑 3.1 节；重点看 5 个着色器的 `D3DCompile` 报错、根签名/描述符堆创建、`CreateComputePSO` |
 | **画面正确性未知** | 常量偏移、描述符索引、pass 顺序已由静态检查卡住，但阴影 bias、IBL 亮度、Bloom 阈值、FXAA 边缘都没有肉眼校过 | 先跑 `--no-ibl --no-shadow --no-bloom --no-fxaa` 逐个打开，用 ImGui 渲染面板对照 3.5 节的 pass 清单定位 |
 | **60 fps / 显存 300 MB 是设计目标而非实测** | 115.8 MB 是 CPU 侧估算（贴图+网格+离屏目标+后台缓冲），不含驱动额外开销 | 接 `IDXGIAdapter3::QueryVideoMemoryInfo` 取真实读数；上真机后用 PIX / GPUView 看各 pass 耗时 |
 | 启动游戏.bat 未实机验证 | 中文已移出 bat，bat 为纯 ASCII；结构检查通过，但 Linux 无法执行 cmd | Windows 同学双击确认错误提示与构建流程 |
@@ -675,7 +745,14 @@ Explore/Aim/Result --P--> Pause --P--> 回到挂起前的状态
 ## 10. 交付说明
 
 - 源码目录：`lantern-photographer/`
-- 压缩包：`lantern-photographer-v0.3.0.zip`（含 `启动游戏.bat`、`shaders/`、烘焙好的 `assets/`，
+- 压缩包：`lantern-photographer-v0.3.1.zip`（含 `启动游戏.bat`、`shaders/`、烘焙好的 `assets/`，
   不包含 `build/` 产物）
+- v0.3.1 相对 v0.3.0 的代码差异只有 3 个文件：
+  `src/render/d3d12/D3D12Common.h`（`.Uav` → `.UAV`）、
+  `tools/sdk_mock/d3d12.h`（mock 成员改名 + 补 `Aliasing` 与 RTV/DSV/UAV 的视图联合体）、
+  `tools/static_check.sh`（新增成员大小写规则）；外加
+  `CMakeLists.txt`（版本号 0.3.1）、本 README 与 `docs/ARCHITECTURE.md`、
+  `docs/INTERFACES.md`（只加说明）、重跑的 `docs/TEST_OUTPUT.txt` 与 `docs/STATIC_CHECK.txt`。
+  **玩法、渲染设计、着色器与资产一个字节没动。**
 - 按任务要求**没有尝试推送任何仓库**（团队仓库地址不可用）。
 - 构建、测试、静态检查、资产校验的全部命令与真实输出都在本 README 与 `docs/` 中。

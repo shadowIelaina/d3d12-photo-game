@@ -380,12 +380,19 @@ struct D3D12_RESOURCE_TRANSITION_BARRIER {
 struct D3D12_RESOURCE_UAV_BARRIER {
     struct ID3D12Resource* pResource;
 };
+struct D3D12_RESOURCE_ALIASING_BARRIER {
+    struct ID3D12Resource* pResourceBefore;
+    struct ID3D12Resource* pResourceAfter;
+};
 struct D3D12_RESOURCE_BARRIER {
     D3D12_RESOURCE_BARRIER_TYPE Type;
     D3D12_RESOURCE_BARRIER_FLAGS Flags;
     union {
         D3D12_RESOURCE_TRANSITION_BARRIER Transition;
-        D3D12_RESOURCE_UAV_BARRIER Uav;
+        D3D12_RESOURCE_ALIASING_BARRIER Aliasing;
+        // 真实 SDK 是全大写 UAV；v0.3.1 修正：以前写成 Uav，
+        // 导致 barrier.Uav.pResource 在 Linux 能过、在 Windows 报 C2039。
+        D3D12_RESOURCE_UAV_BARRIER UAV;
     };
 };
 struct D3D12_VIEWPORT {
@@ -403,14 +410,28 @@ struct D3D12_DESCRIPTOR_HEAP_DESC {
     D3D12_DESCRIPTOR_HEAP_FLAGS Flags;
     UINT NodeMask;
 };
-struct D3D12_DEPTH_STENCIL_VIEW_DESC {
-    DXGI_FORMAT Format;
-    D3D12_DSV_DIMENSION ViewDimension;
-    D3D12_DSV_FLAGS Flags;
+struct D3D12_TEX2D_RTV {
+    UINT MipSlice;
+    UINT PlaneSlice;
+    UINT ResourceMinLODClamp;
 };
 struct D3D12_RENDER_TARGET_VIEW_DESC {
     DXGI_FORMAT Format;
     D3D12_RTV_DIMENSION ViewDimension;
+    union {
+        D3D12_TEX2D_RTV Texture2D;
+    };
+};
+struct D3D12_TEX2D_DSV {
+    UINT MipSlice;
+};
+struct D3D12_DEPTH_STENCIL_VIEW_DESC {
+    DXGI_FORMAT Format;
+    D3D12_DSV_DIMENSION ViewDimension;
+    D3D12_DSV_FLAGS Flags;
+    union {
+        D3D12_TEX2D_DSV Texture2D;
+    };
 };
 struct D3D12_CONSTANT_BUFFER_VIEW_DESC {
     UINT64 BufferLocation;
@@ -445,6 +466,11 @@ struct D3D12_SHADER_RESOURCE_VIEW_DESC {
         D3D12_TEXCUBE_SRV TextureCube;
     };
 };
+struct D3D12_TEX2D_UAV {
+    UINT MipSlice;
+    UINT PlaneSlice;
+    UINT ResourceMinLODClamp;
+};
 struct D3D12_TEX2D_ARRAY_UAV {
     UINT MipSlice;
     UINT FirstArraySlice;
@@ -455,6 +481,7 @@ struct D3D12_UNORDERED_ACCESS_VIEW_DESC {
     DXGI_FORMAT Format;
     D3D12_UAV_DIMENSION ViewDimension;
     union {
+        D3D12_TEX2D_UAV Texture2D;
         D3D12_TEX2D_ARRAY_UAV Texture2DArray;
     };
 };
