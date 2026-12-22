@@ -571,11 +571,18 @@ TextureResource* TextureLoader::UploadFloatEquirect(GfxDevice& gfx, UINT width, 
         list->ResourceBarrier(1, &barrier);
     });
 
+    // v0.3.4 修复：等距柱状图是 IBL S2（CSEquirectToCube）的 t0 ——
+    // Ibl.cpp 用 gfx.SrvGpu(kSrvEquirect) 绑定它。这里必须真的把描述符写进 SRV 堆，
+    // 否则 compute 采样到一个从未写入过的描述符：
+    //   envCube 全黑 → 天空 pass 采到黑（整片天空黑）→ irradiance/prefilter 也全黑
+    //   → 场景只剩方向光，夜景看起来就是"一片全黑"。
+    gfx.WriteSrvTexture2D(texture->resource.Get(), format, 1, kSrvEquirect);
+
     texture->bytes = stagingBytes;
     totalBytes_ += stagingBytes;
     equirect_ = texture;
-    log::Info("等距柱状纹理上传：%ux%u R16G16B16A16_FLOAT（%llu KB）", width, height,
-              static_cast<unsigned long long>(stagingBytes / 1024));
+    log::Info("等距柱状纹理上传：%ux%u R16G16B16A16_FLOAT（%llu KB，SRV 索引 %u）", width, height,
+              static_cast<unsigned long long>(stagingBytes / 1024), kSrvEquirect);
     return texture;
 }
 

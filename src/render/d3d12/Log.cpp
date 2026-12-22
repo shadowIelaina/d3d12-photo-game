@@ -58,8 +58,10 @@ void Init() {
         g_file = nullptr;
     }
 #if defined(_MSC_VER)
-    // 注意：fopen_s 是全局 CRT 函数，不在 std 命名空间里（写成 std::fopen_s 会报 C2039）
-    const bool opened = (fopen_s(&g_file, g_path.c_str(), "wb") == 0) && g_file != nullptr;
+    // v0.3.4 修复：g_path 是 CP_UTF8 窄串，而 fopen/fopen_s 的窄路径按 ANSI(GBK) 解释。
+    // 安装目录含中文（如 C:\Users\张三\Desktop\...）时 fopen 必然失败 → 整份日志静默丢失，
+    // 黑屏就彻底无据可查。这里直接走宽字符版本，绕开代码页问题。
+    const bool opened = (_wfopen_s(&g_file, file.c_str(), L"wb") == 0) && g_file != nullptr;
 #else
     g_file = std::fopen(g_path.c_str(), "wb");
     const bool opened = g_file != nullptr;

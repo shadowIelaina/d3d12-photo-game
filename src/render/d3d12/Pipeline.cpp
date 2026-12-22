@@ -277,7 +277,12 @@ void Pipeline::CreateRootSignatures(ID3D12Device* device) {
         desc.pParameters = params;
         desc.NumStaticSamplers = 1;
         desc.pStaticSamplers = samplers;
+        // v0.3.4：后处理虽然不用顶点缓冲，但全屏三角形是 IA 的 DrawInstanced 发出去的。
+        // 缺 ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT 时 IA 会被关掉，部分驱动上
+        // DrawInstanced 一个像素都不产生 → 后处理链什么都不写 → 后台缓冲保持"未画过"
+        // 的状态，用户看到的就是纯黑窗口。这个 flag 对空输入布局没有任何副作用。
         desc.Flags = static_cast<D3D12_ROOT_SIGNATURE_FLAGS>(
+            D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT |
             D3D12_ROOT_SIGNATURE_FLAG_DENY_HULL_SHADER_ROOT_ACCESS |
             D3D12_ROOT_SIGNATURE_FLAG_DENY_DOMAIN_SHADER_ROOT_ACCESS |
             D3D12_ROOT_SIGNATURE_FLAG_DENY_GEOMETRY_SHADER_ROOT_ACCESS |
