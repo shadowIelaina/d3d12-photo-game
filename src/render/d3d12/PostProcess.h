@@ -32,6 +32,10 @@ public:
     // 从 HDR 目标跑完整条链，最后写入后台缓冲（供 ImGui 继续叠加）
     void Draw(GfxDevice& gfx, Pipeline& pipeline, const Settings& settings);
 
+    // 离屏目标（HDR/LDR/Bloom）被重建后必须调用：输入块里存的是它们的描述符副本，
+    // 资源换了而描述符不重写，就会采样到已释放资源（表现为整屏纯黑、HUD 正常）。
+    void RebuildInputBlocks(GfxDevice& gfx) { CreateInputBlocks(gfx); }
+
 private:
     void CreateInputBlocks(GfxDevice& gfx);
     void SetViewport(ID3D12GraphicsCommandList* list, UINT width, UINT height) const;

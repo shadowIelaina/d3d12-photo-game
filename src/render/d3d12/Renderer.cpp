@@ -464,6 +464,16 @@ void Renderer::DrawScene(GfxDevice& gfx, const SessionSnapshot& snapshot,
     post_.Draw(gfx, pipeline_, postSettings);
 }
 
+void Renderer::OnResize(GfxDevice& gfx) {
+    if (!initialized_) return;
+    // GfxDevice::Resize 会释放并重建 HDR/LDR/Bloom，而后处理输入块（SRV 320..347）
+    // 里存的是这些资源的描述符副本，只在初始化时写过一次。不重写就会一直采样
+    // 已释放的资源：色调映射读回 0 → 整屏纯黑，而 HUD 照常显示，极易误判成"场景没画"。
+    post_.RebuildInputBlocks(gfx);
+    log::Info("尺寸变化后重建后处理输入块：SRV %u..%u 已指向新的 HDR/LDR/Bloom", kSrvPostBlockBase,
+              kSrvPostBlockBase + 27);
+}
+
 void Renderer::Shutdown() {
     log::Info("渲染器释放：累计 draw call（最后一帧）%u，三角形 %u", stats_.drawCalls,
               stats_.triangles);

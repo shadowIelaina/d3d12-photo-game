@@ -67,6 +67,10 @@ public:
     // 在 GfxDevice::BeginFrame 之后、EndFrame 之前调用
     void DrawScene(GfxDevice& gfx, const SessionSnapshot& snapshot, const SceneDefinition& scene);
 
+    // GfxDevice::Resize 之后必须调用：HDR/LDR/Bloom 会被重建，
+    // 后处理输入块（SRV 320..347）里存的是旧资源的描述符副本，不重写就会采样到悬空描述符。
+    void OnResize(GfxDevice& gfx);
+
     RenderToggles& Toggles() { return toggles_; }
     const RenderToggles& Toggles() const { return toggles_; }
     const RenderStats& Stats() const { return stats_; }

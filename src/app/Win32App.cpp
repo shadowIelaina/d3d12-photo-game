@@ -438,6 +438,8 @@ LRESULT Win32App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
             if (!minimized_ && initialized_) {
                 log::Info("窗口尺寸变化：%ux%u", width, height);
                 gfx_.Resize(width, height);
+                // Resize 会重建 HDR/LDR/Bloom，后处理输入块必须跟着重写，否则拉伸窗口后整屏变黑
+                renderer_.OnResize(gfx_);
                 if (session_) session_->SetAspectRatio(gfx_.Aspect());
             }
             return 0;

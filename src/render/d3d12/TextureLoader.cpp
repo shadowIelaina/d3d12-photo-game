@@ -92,10 +92,21 @@ bool ValidateApiFootprints(const D3D12_RESOURCE_DESC& resourceDesc,
             error = "mip " + std::to_string(mip) + " 的 footprint 尺寸为 0";
             return false;
         }
-        if (fp.Width > mipWidth || fp.Height > mipHeight) {
+        // v0.3.5 修复：块压缩格式（BC1/BC4/BC5/BC7）的 footprint 是按 4×4 块对齐后的尺寸。
+        // 1024² 纹理的第 9 级是 2×2、第 10 级是 1×1，但 footprint 必然是 4×4，这是合法的。
+        // v0.3.3/v0.3.4 直接拿 footprint 和 mip 尺寸比，把 34 张贴图全部判成错误丢掉。
+        // 改成与"按块对齐后的期望尺寸"比较：既放过合法值，也仍能抓住真正的越界。
+        UINT blockWidth = 1;
+        UINT blockHeight = 1;
+        UINT blockBytes = 4;
+        FormatBlockSize(resourceDesc.Format, blockWidth, blockHeight, blockBytes);
+        const UINT expectWidth = AlignTo(mipWidth, blockWidth);
+        const UINT expectHeight = AlignTo(mipHeight, blockHeight);
+        if (fp.Width > expectWidth || fp.Height > expectHeight) {
             error = "mip " + std::to_string(mip) + " 的 footprint " + std::to_string(fp.Width) +
                     "x" + std::to_string(fp.Height) + " 超出该级纹理 " +
-                    std::to_string(mipWidth) + "x" + std::to_string(mipHeight);
+                    std::to_string(mipWidth) + "x" + std::to_string(mipHeight) + "（块对齐后上限 " +
+                    std::to_string(expectWidth) + "x" + std::to_string(expectHeight) + "）";
             return false;
         }
         if (item.Offset % D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT != 0) {
