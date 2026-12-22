@@ -61,7 +61,7 @@ TEST_CASE(设置_ini越界值被钳制) {
     CHECK_NEAR(s.lookSensitivity, 0.02f, 1e-6f);
     CHECK((s.invertLookY) == (true));
     CHECK_NEAR(s.shoulderOffset, -1.0f, 1e-4f);
-    CHECK_NEAR(s.armLength, 6.0f, 1e-4f);
+    CHECK_NEAR(s.armLength, 5.0f, 1e-4f);   // 轨道臂长上限 5 m
     std::printf("    越界值钳制：灵敏度 %.2f，肩偏移 %.1f，臂长 %.1f\n", s.lookSensitivity,
                 s.shoulderOffset, s.armLength);
 }

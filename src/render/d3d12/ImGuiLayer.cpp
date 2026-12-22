@@ -411,11 +411,11 @@ void ImGuiLayer::DrawSettingsWindow(GameSession& session, AppSettings& settings,
             settings.ClampValues();
         }
         float arm = settings.armLength;
-        if (ImGui::SliderFloat(u8"弹簧臂长度", &arm, 2.0f, 6.0f, u8"%.2f m")) {
+        if (ImGui::SliderFloat(u8"弹簧臂长度", &arm, 0.8f, 5.0f, u8"%.2f m")) {
             settings.armLength = arm;
             settings.ClampValues();
         }
-        ImGui::TextDisabled(u8"俯仰范围 -60°..70°，FOV 20°..100°");
+        ImGui::TextDisabled(u8"俯仰范围 -80°..70°，FOV 20°..100°（进拍照默认 45°）");
         ImGui::TextDisabled(u8"臂长/肩偏移/灵敏度在这里改；轨道相机不用肩偏移，自由视角（V）才生效");
         session.SetArmLength(settings.armLength);
         session.SetShoulderOffset(settings.shoulderOffset);

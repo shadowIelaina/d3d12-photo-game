@@ -114,7 +114,7 @@ void AppSettings::ResetToDefaults() {
     lookSensitivity = 0.0022f;
     invertLookY = false;
     shoulderOffset = 0.45f;
-    armLength = 3.6f;
+    armLength = 3.5f;   // 与 GameConfig::springArmLength 一致
 }
 
 void AppSettings::ClampValues() {
@@ -123,8 +123,8 @@ void AppSettings::ClampValues() {
     if (lookSensitivity > 0.02f) lookSensitivity = 0.02f;
     if (shoulderOffset < -1.0f) shoulderOffset = -1.0f;
     if (shoulderOffset > 1.2f) shoulderOffset = 1.2f;
-    if (armLength < 2.0f) armLength = 2.0f;
-    if (armLength > 6.0f) armLength = 6.0f;
+    if (armLength < 0.8f) armLength = 0.8f;   // 轨道相机臂长 0.8..5 m
+    if (armLength > 5.0f) armLength = 5.0f;
 }
 
 std::string AppSettings::ToIni() const {
