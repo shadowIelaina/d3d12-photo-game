@@ -29,7 +29,7 @@ echo
 echo "[1/4] 模拟 SDK 语法检查（-fsyntax-only，定义了 _WIN32）"
 RENDER_FILES="Log CrashDump GfxDevice Pipeline GpuMesh TextureLoader Material SceneAssets Ibl ShadowMap PostProcess Renderer ImGuiLayer"
 for file in $RENDER_FILES; do
-    if "$CXX" -std=c++17 -fsyntax-only -D_WIN32 \
+    if "$CXX" -std=c++17 -fsyntax-only -D_WIN32 -include "$MOCK_DIR/win_crt_shim.h" \
         -I"$MOCK_DIR" -Ithird_party/imgui -Ithird_party/imgui/backends \
         -Isrc -Isrc/core "$RENDER_DIR/$file.cpp" 2>/tmp/lantern_syntax_$file.log; then
         echo "  [通过] $file.cpp"
@@ -41,7 +41,7 @@ for file in $RENDER_FILES; do
 done
 # main.cpp 也纳入检查（命令行开关解析；Win32App.cpp 因 libstdc++ 不支持宽字符
 # 文件路径无法在 Linux 上检查，仍需 Windows 实机编译）
-if "$CXX" -std=c++17 -fsyntax-only -D_WIN32 \
+if "$CXX" -std=c++17 -fsyntax-only -D_WIN32 -include "$MOCK_DIR/win_crt_shim.h" \
     -I"$MOCK_DIR" -Ithird_party/imgui -Ithird_party/imgui/backends \
     -Isrc -Isrc/core -Isrc/render/d3d12 src/app/main.cpp 2>/tmp/lantern_syntax_main.log; then
     echo "  [通过] app/main.cpp"
@@ -317,8 +317,14 @@ v032_rules = (
      "TextureLayout.h 的每个 mip 起点必须用 AlignUp64(cursor, 512) 重新对齐"),
     (texture_loader, "../TextureLayout.h",
      "TextureLoader.cpp 必须复用 TextureLayout.h 的布局计算（不要在本地另算一套）"),
-    (texture_loader, "ValidateLayout(",
-     "TextureLoader.cpp 必须在录制命令前校验 DDS 布局"),
+    (texture_loader, "GetCopyableFootprints(",
+     "TextureLoader.cpp 必须用 GetCopyableFootprints 计算上传布局（不要手算 footprint）"),
+    (texture_loader, "ValidateApiFootprints(",
+     "TextureLoader.cpp 必须在录制命令前逐字段校验 footprint"),
+    (texture_loader, "created.MipLevels < mips",
+     "TextureLoader.cpp 必须校验创建出来的资源 MipLevels 是否够拷贝"),
+    (texture_loader, "resource->GetDesc()",
+     "TextureLoader.cpp 必须记录创建后资源的 GetDesc()（Format/MipLevels/ArraySize）"),
     (texture_loader, "D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT",
      "TextureLoader.cpp 必须检查 footprint.Offset 的 512 对齐"),
     (gfx_device, "DrainDebugMessages(",
@@ -470,7 +476,7 @@ print(f"  [通过] HLSL 与 C++ 常量一致：FrameCB={frame_floats}，ObjectCB
       f"PostCB={post_floats}")
 print(f"  [通过] 离线资产：{model_count} 个模型 + 材质库 + HDRI；cgltf 未进入游戏源码")
 print("  [通过] D3D12 结构体成员大小写与真实 SDK 一致（Transition / Aliasing / UAV）")
-print("  [通过] 资产上传路径：mip offset 512 / rowPitch 256 对齐复用 TextureLayout.h，"
+print("  [通过] 资产上传路径：footprint 由 GetCopyableFootprints 权威计算并逐字段校验，"
       "--debug-layer 与 --no-assets 开关齐备")
 PY
 if [ $? -ne 0 ]; then FAIL=1; fi

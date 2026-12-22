@@ -1,4 +1,4 @@
-# 架构设计说明（v0.3.2）
+# 架构设计说明（v0.3.3）
 
 本文记录「提灯者」的技术选型、分层、数据流与关键取舍，
 供四位场景作者、全栈工程师和答辩评审对照实现。
@@ -213,6 +213,13 @@
   的对齐校验作为断言。**
 - **取舍**：多了一个头文件与一份"重复的算术"（DXGI 块参数仍在 `FormatBlockSize` 里）。
   换来的是：这条规则从此有 CI 兜底，而不是只写在注释里。
+- **v0.3.3 追加（更彻底）**：生产路径不再用手算布局，改为
+  `ID3D12Device::GetCopyableFootprints` 输出 offset / RowPitch / texel 尺寸 / rows；
+  手算只保留给单元测试与"交叉校验"（不一致记 WARNING 并打印两套数值）。
+  提交前再断言 `Footprint.Format == 资源 Format`、`subresource < MipLevels`、
+  `Width/Height ≤ 该级 texel 尺寸`、`Offset + RowPitch*rows ≤ staging`。
+  这样"格式/尺寸/子资源/对齐"四类可判定错误在代码里被排除，剩下的只能由
+  `--debug-layer` 的 InfoQueue 消息指出。
 
 ### ADR-7：八步早退而不是加权打分
 
@@ -480,7 +487,7 @@ score = 30 + 10*distanceQ + 15*azimuthQ + 20*coverageQ + 20*timingQ + 5*centerQ
 4. **日志与诊断**：`lantern.log` 记录启动/设备/资产/每帧阶段；
    未捕获异常写 `lantern.dmp` 并用 dbghelp 把调用栈符号化追加到日志；
    失败弹窗给出 HRESULT 与着色器行列号。`--no-imgui` 可在 ImGui 崩溃时排除 UI。
-5. **版本管理**：交付包命名 `lantern-photographer-v0.3.2.zip`，源码目录保留 `docs/`；
+5. **版本管理**：交付包命名 `lantern-photographer-v0.3.3.zip`，源码目录保留 `docs/`；
    `build/` 不入包。按要求**未推送任何远程仓库**。
 
 ---

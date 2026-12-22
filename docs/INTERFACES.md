@@ -264,7 +264,7 @@ Shadow → Sky → Opaque → Transparent → BloomDown×5 → BloomUp×4
 | `<model>.lmesh` | 48 B 头（magic/版本/part 数/顶点数/索引数/包围盒）+ 104 B/part（名字/材质索引/顶点偏移/索引偏移/索引数）+ 68 B 顶点数组 + `uint32` 索引数组；尺寸严格校验，不符直接报错 |
 | `<model>.lmat` / `materials.lmat` | UTF-8 文本键值对：`material <名字>` 开头，随后 `baseColor 0.8 0.8 0.8`、`metallic 0.0`、`roughness 0.6`、`emissive 0.0`、`baseColorTex textures/x.dds`、`normalTex …`、`ormTex …`、`emissiveTex …`、`doubleSided 1`、`transparent 0` |
 | 贴图 | DDS（DX10 头）。颜色 BC1_sRGB / 法线 BC1 / ORM BC4；烘焙工具限制尺寸（color/normal 1024、ORM 512、透明基色 512） |
-| 上传布局 | **v0.3.2**：mip 的 `RowPitch` 只按 256 对齐、`footprint.Offset` 必须 512 对齐，算法在 `src/render/TextureLayout.h`（纯算术，可单测）；`TextureLoader` 与 `tests/test_texture_layout.cpp` 共用同一实现 |
+| 上传布局 | **v0.3.3**：footprint 由 `ID3D12Device::GetCopyableFootprints` 生成（`RowPitch` 256 对齐、`Offset` 512 对齐），提交前逐字段校验；`src/render/TextureLayout.h` 的纯算术实现只用于单测与交叉校验（不一致记 WARNING） |
 
 ### 4.7 命令行开关（v0.3.2 全量）
 

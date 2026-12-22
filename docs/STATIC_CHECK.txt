@@ -1,6 +1,7 @@
 ==================================================================
  D3D12 静态检查（模拟 SDK + 文本规则）
- 编译器：g++ (Debian 14.2.0-19) 14.2.0
+[main] Resolving missing Python module 'ziglang' with distribution 'ziglang'
+ 编译器：clang version 21.1.0
 ==================================================================
 
 [1/4] 模拟 SDK 语法检查（-fsyntax-only，定义了 _WIN32）
@@ -20,14 +21,14 @@
   [通过] app/main.cpp
 
 [2/4] 文本规则
-  [通过] 检查了 76 个源码文件
+  [通过] 检查了 77 个源码文件
   [通过] 渲染关键能力齐备：交换链/深度/描述符堆/根签名/图形+计算 PSO/Fence/resize
   [通过] 描述符堆与常量布局符合规格（SRV 512 / 材质 4 连块 / 304B 帧常量）
   [通过] 着色器 5 个文件与入口点齐全，pass 顺序：阴影 → 主 pass → 后处理
   [通过] HLSL 与 C++ 常量一致：FrameCB=76，ObjectCB=24，PostCB=12
   [通过] 离线资产：6 个模型 + 材质库 + HDRI；cgltf 未进入游戏源码
   [通过] D3D12 结构体成员大小写与真实 SDK 一致（Transition / Aliasing / UAV）
-  [通过] 资产上传路径：mip offset 512 / rowPitch 256 对齐复用 TextureLayout.h，--debug-layer 与 --no-assets 开关齐备
+  [通过] 资产上传路径：footprint 由 GetCopyableFootprints 权威计算并逐字段校验，--debug-layer 与 --no-assets 开关齐备
 
 [3/4] 启动脚本结构检查（启动游戏.bat + tools/msg）
   五个错误分支的实际内容（逐行核对）：

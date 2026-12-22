@@ -851,6 +851,12 @@ struct ID3D12Device : ID3D12Object {
                                             D3D12_RESOURCE_STATES initialState,
                                             const D3D12_CLEAR_VALUE* optimizedClearValue,
                                             REFIID riid, void** resource) = 0;
+    // v0.3.3：贴图上传布局的权威来源（真实 SDK 签名：4 个输出参数）
+    virtual void GetCopyableFootprints(const D3D12_RESOURCE_DESC* desc, UINT firstSubresource,
+                                       UINT numSubresources, UINT64 baseOffset,
+                                       D3D12_PLACED_SUBRESOURCE_FOOTPRINT* layouts,
+                                       UINT* numRows, UINT64* rowSizeInBytes,
+                                       UINT64* totalBytes) = 0;
 };
 struct ID3DBlob : IUnknown {
     virtual const void* GetBufferPointer() = 0;

@@ -3,12 +3,15 @@
 
 # 提灯者 · 摄影灰盒垂直切片
 
-> 四人小组期末项目「拍照游戏」的 v0.3.2：玩法闭环 + **PBR/IBL/阴影/Bloom/ACES/FXAA 渲染管线**
+> 四人小组期末项目「拍照游戏」的 v0.3.3：玩法闭环 + **PBR/IBL/阴影/Bloom/ACES/FXAA 渲染管线**
 > + 离线烘焙的 glTF 资产。目标是先跑通一条完整链路：
 > **进场景 → 走到定点机位 → 进入拍照 → 出分 → 重拍**，
 > 后续四位场景作者在同一套 `SceneDefinition` / `GameSession` 框架上各自扩展场景。
 >
 > **版本脉络**：
+> - v0.3.3 按用户要求把 footprint 计算改成 `ID3D12Device::GetCopyableFootprints`，
+>   运行期逐字段比对 + 校验 Format/MipLevels/子资源/对齐，见 4.5 节；
+>   **仍属"待实机确认"，但格式/尺寸/子资源三者的一致性已在代码层被强制**；
 > - v0.3.1 修 `barrier.Uav` → `barrier.UAV`（Windows CI 抓到的编译错误），见 3.7 节；
 > - v0.3.2 定位用户机器上初始化 `CommandList::Close → E_INVALIDARG`：资产上传里
 >   **mip 的 `footprint.Offset` 没做 512 字节对齐**，同时补 `--debug-layer`、`--no-assets`、
@@ -639,7 +642,38 @@ C++ 异常、以及访问冲突这类 SEH 崩溃，也都会先写日志再弹�
 **我无法证明 `00007FFBB9DA8FBA` 就落在这里**（没有 dump 与模块名）。所以 v0.1.9 的重心是：
 把转储、符号化、阶段日志、`--no-imgui` 做齐，用这些手段**证实或证伪**，而不是宣布已修复。
 
-### 4.5 v0.3.2 排查开关：`--debug-layer` 与 `--no-assets`
+### 4.5 v0.3.3：footprint 交给 D3D12 自己算，并逐字段校验
+
+v0.3.2 的日志已经证明**对齐不是根因**（11 级 mip 的 offset 全部 512 对齐），
+同时也暴露出一个盲区：我们只在日志里打印了 `1024x1024` 这样的 texel 尺寸，
+**没有打印真正塞进 `CopyTextureRegion` 的 `Footprint.Width/Height/Depth/Format`**。
+
+v0.3.3 的做法是"不再自己算，也不再自己声明"：
+
+| 项 | v0.3.2 | v0.3.3 |
+|---|---|---|
+| footprint 来源 | `TextureLayout.h` 手算 | **`ID3D12Device::GetCopyableFootprints`**（唯一权威），手算只做交叉校验 |
+| 不一致时 | 无感知 | 逐 mip 比对 offset/RowPitch/rows/rowBytes/宽高，不一致**记 WARNING 并打印两套数值**，一律以 D3D12 为准 |
+| staging 大小 | 手算累加 | 直接用 API 返回的 `totalBytes`（再按 512 向上取整） |
+| 资源描述 | 不记录 | 创建后打 `GetDesc()`：`Dimension / Format / Width×Height / MipLevels / DepthOrArraySize / SampleDesc / Flags`；若与请求不一致 → 记 ERROR 并跳过该贴图 |
+| 提交前校验 | 只查 offset/RowPitch 对齐 | 再加：`footprint.Format == 资源 Format`、`subresource < MipLevels`、`Footprint.Width/Height` 不超过该级 texel 尺寸、`rowBytes ≤ RowPitch`、`Offset + RowPitch*rows ≤ staging`、`depth == 1` |
+| 日志 | mip 的 rowBytes/rows/offset | 再加 **每个 mip 的 `texel WxHxD` + `Format` + `RowPitch` + `rows` + `rowBytes` + `offset`**，以及"已提交 N/M 个子资源 + 1 个屏障" |
+
+**代码层能证明的三件事**（用户要求的口径）：
+
+1. **格式一致**：footprint 的 `Format` 直接来自 `GetCopyableFootprints` 对同一份
+   `D3D12_RESOURCE_DESC` 的计算结果，提交前再断言 `== 资源描述.Format`，不等就跳过；
+2. **尺寸一致**：`Footprint.Width/Height` 由 API 按该 mip 的 texel 尺寸给出，
+   并且再校验"不超过该级 texel 尺寸"（BC 的 4×4 块在 API 里已折算好，我们不碰）；
+3. **子资源一致**：staging 总字节来自 API 的 `totalBytes`，拷贝的子资源数 = 资源
+   的 `MipLevels`（创建后回读校验），并断言 `subresource < MipLevels`。
+
+**仍然不能声称"已修好"**：真实原因还没有被驱动确认。上面三条只是把
+"格式/尺寸/子资源/对齐"这四类提交前可判定的错误从代码里彻底排除；
+如果 `Close()` 仍失败，说明非法命令不在这三项里，下一次 `--debug-layer` 的日志
+会直接给出 D3D12 的 `id=` 与描述。
+
+### 4.6 v0.3.2 排查开关：`--debug-layer` 与 `--no-assets`
 
 ```powershell
 # 1) 先确认"是不是资产上传路径的问题"：不读 assets，用灰盒跑完整帧
@@ -852,7 +886,7 @@ Explore/Aim/Result --P--> Pause --P--> 回到挂起前的状态
 ## 10. 交付说明
 
 - 源码目录：`lantern-photographer/`
-- 压缩包：`lantern-photographer-v0.3.2.zip`（含 `启动游戏.bat`、`shaders/`、烘焙好的 `assets/`，
+- 压缩包：`lantern-photographer-v0.3.3.zip`（含 `启动游戏.bat`、`shaders/`、烘焙好的 `assets/`，
   不包含 `build/` 产物）
 - v0.3.2 相对 v0.3.1 的改动：
   - **新增** `src/render/TextureLayout.h`（纯算术，mip 上传布局：offset 512 / rowPitch 256）

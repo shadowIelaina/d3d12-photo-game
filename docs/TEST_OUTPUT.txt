@@ -1,5 +1,4 @@
-[1/2] Building CXX object CMakeFiles/lantern_logic_tests.dir/tests/test_texture_layout.cpp.o
-[2/2] Linking CXX executable lantern_logic_tests
+ninja: no work to do.
 ==================================================================
  提灯者 · 拍照玩法纯逻辑测试（Linux / g++，不依赖 D3D12）
 ==================================================================
