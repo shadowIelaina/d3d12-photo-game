@@ -92,9 +92,16 @@ private:
         // -1 = 永不淡出（角色/地面/天空都不是道具）。fade 是当前不透明度。
         int fadeIndex = -1;
         float fade = 1.0f;
+        // v0.4.0 环境表面：海面/泡泡需要切换独立 PSO；waterFoam 复用 baseColor.w
+        bool isWater = false;
+        bool isBubble = false;
+        float waterFoam = 0.0f;
     };
 
     void BuildStaticMeshes(GfxDevice& gfx, const SceneDefinition& scene);
+    // v0.4.0：海面 / 圆岛地板 / 泡泡网格与实例（由 SceneEnvironment 驱动）
+    void BuildEnvironmentMeshes(GfxDevice& gfx, const SceneDefinition& scene);
+    void RefreshBubbles(const SceneDefinition& scene, float time);
     void BuildCharacter(GfxDevice& gfx);
     void BuildPropDrawItems(GfxDevice& gfx, const SceneDefinition& scene);
     void BuildFrameConstants(GfxDevice& gfx, const SessionSnapshot& snapshot,
@@ -120,6 +127,18 @@ private:
     std::vector<RenderItem> frameTransparent_;
     std::vector<GpuMesh> landmarkMeshes_;
     GpuMesh ringMesh_;
+    // v0.4.0 海洋世界
+    struct BubbleSpec {
+        Vec3 anchor{0.0f, 0.0f, 0.0f};  // x/z 位置锚点
+        float radius = 0.5f;
+        float phase = 0.0f;             // 0..1 循环相位
+        float rise = 0.4f;              // 上升速度 m/s
+    };
+    GpuMesh oceanMesh_;
+    GpuMesh islandMesh_;
+    GpuMesh bubbleMesh_;
+    std::vector<BubbleSpec> bubbles_;
+    std::vector<RenderItem> bubbleItems_;
     static constexpr int kMaxCharacterParts = 8;
     GpuMesh characterMeshes_[kMaxCharacterParts];
     CharacterModel characterModel_;

@@ -188,6 +188,18 @@ void GameSession::UpdateExplore(float dt, const InputState& input) {
         if (landImpact_ < 1e-4f) landImpact_ = 0.0f;
     }
 
+    // 海岛场景：把角色限制在可行走圆内，避免走到海面上"踩水"。
+    // 纯数据开关（walkableRadius=0 时完全不生效），灰盒场景行为不变。
+    if (scene_.walkableRadius > 0.0f) {
+        const Vec2 xz = actor_.position.XZ();
+        const float length = xz.Length();
+        if (length > scene_.walkableRadius) {
+            const float scale = scene_.walkableRadius / length;
+            actor_.position.x *= scale;
+            actor_.position.z *= scale;
+        }
+    }
+
     rig_.Update(actor_, input, dt, cfg_);
     SyncCameraFromRig();
     camera_.rollDeg = ShakeRollDeg();

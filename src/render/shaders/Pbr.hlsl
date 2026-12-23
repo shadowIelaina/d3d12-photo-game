@@ -292,3 +292,119 @@ float4 PSTransparent(VSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_TAR
     float clampedAlpha = saturate(alpha);
     return float4(color * clampedAlpha, clampedAlpha);
 }
+
+// =============================================================================
+// v0.4.0 香波地群岛：海水与漂浮泡泡
+// 两者都复用 RS_Scene（b0 帧常量 + b1 物体常量 + 材质/全局描述符表），
+// 只是换一个像素着色器入口，因此不增加根签名与常量布局的复杂度。
+// =============================================================================
+
+// 多方向正弦波叠加：返回逐像素法线，crest 输出浪尖高度（0..1）
+float3 WaterNormal(float2 p, float t, out float crest)
+{
+    const float heightScale = max(gMaterial.x, 0.001);
+    const float freqScale = max(gMaterial.y, 0.05);
+    const float speedScale = max(gMaterial.z, 0.0);
+
+    float2 grad = float2(0.0, 0.0);
+    float h = 0.0;
+    [unroll] for (int i = 0; i < 5; ++i)
+    {
+        const float fi = (float)i;
+        const float angle = 0.9 + fi * 1.31;
+        const float2 dir = float2(cos(angle), sin(angle));
+        const float freq = freqScale * (0.55 + 0.42 * fi);
+        const float amp = heightScale * (0.50 / (1.0 + 0.9 * fi));
+        const float phase = dot(p, dir) * freq + t * speedScale * (1.0 + 0.55 * fi) * sqrt(freq);
+        h += amp * sin(phase);
+        grad += dir * (amp * freq * cos(phase));
+    }
+    // 一组交叉细浪，给近处增加"碎光"
+    const float2 dir2 = normalize(float2(0.66, -0.75));
+    const float freq2 = freqScale * 3.1;
+    const float phase2 = dot(p, dir2) * freq2 + t * speedScale * 2.1;
+    h += heightScale * 0.09 * sin(phase2);
+    grad += dir2 * (heightScale * 0.09 * freq2 * cos(phase2));
+
+    crest = saturate(h / (heightScale + 1e-4) * 0.5 + 0.5);
+    return normalize(float3(-grad.x, 1.0, -grad.y));
+}
+
+// 海水：菲涅尔天空反射 + 太阳镜面高光 + 岸边泡沫
+// 物体常量约定（由 Renderer 填写）：
+//   gBaseColor.rgb = 深水色，gBaseColor.w = 泡沫强度
+//   gMaterial.x   = 浪高，gMaterial.y = 波数，gMaterial.z = 波速
+//   顶点色        = 浅滩色（海面网格整体刷成浅色）
+//   gFogParams.w  = 岛半径（0 = 无岛，不画泡沫）
+float4 PSWater(VSOutput input) : SV_TARGET
+{
+    const float t = gIblParams.w;
+    const float2 p = input.worldPos.xz;
+
+    float crest = 0.0;
+    float3 N = WaterNormal(p, t, crest);
+    const float3 toEye = gCameraPos.xyz - input.worldPos;
+    const float eyeDistance = length(toEye);
+    // 远处把法线收向"平静水面"，避免高频波纹在远景闪烁/摩尔纹
+    N = normalize(lerp(float3(0.0, 1.0, 0.0), N, 1.0 - smoothstep(60.0, 320.0, eyeDistance)));
+    const float3 V = SafeNormalize(toEye, float3(0.0, 1.0, 0.0));
+    const float NoV = saturate(dot(N, V));
+    const float fresnel = 0.02 + 0.98 * Pow5(1.0 - NoV);
+
+    // 天空反射（envCube 只有 1 级 mip，浪面粗糙度靠法线扰动体现）
+    const float3 R = reflect(-V, N);
+    const float3 skyRef = gEnvCube.SampleLevel(gSamClamp, R, 0.0).rgb;
+
+    // 水体本色：浪尖更接近浅滩色，波谷更深
+    const float3 water = lerp(gBaseColor.rgb, input.color, saturate(crest * 0.70 + 0.18));
+
+    // 太阳镜面：一个很尖的高光 + 一圈较宽的波光
+    const float3 L = normalize(-gLightDir.xyz);
+    const float3 H = normalize(L + V);
+    const float NoH = saturate(dot(N, H));
+    const float sunSpec = pow(NoH, 900.0) * 24.0 + pow(NoH, 90.0) * 0.85;
+    const float glint = pow(saturate(dot(R, L)), 6.0) * 0.55 * fresnel;
+
+    // 岸边泡沫：以岛半径为中心的环带，随距离与时间起伏
+    float foam = 0.0;
+    const float radius = gFogParams.w;
+    if (radius > 0.5)
+    {
+        const float dist = length(p);
+        const float band = 1.0 - smoothstep(radius * 1.0, radius * 1.10, dist);
+        const float ripple = 0.58 + 0.42 * sin(dist * 3.6 - t * 2.2 + sin(p.x * 0.55) * 1.4);
+        foam = band * saturate(ripple) * saturate(gBaseColor.w) * saturate(0.35 + crest * 0.85);
+    }
+
+    float3 color = lerp(water, skyRef, saturate(fresnel * 0.86));
+    color += gLightColor.rgb * (sunSpec + glint);
+    color = lerp(color, float3(0.90, 0.96, 1.0), saturate(foam));
+    color = ApplyFog(color, input.worldPos);
+    return float4(color, 1.0);
+}
+
+// 泡泡：薄壁介电质近似 —— 边缘菲涅尔 + 彩虹干涉 + 环境反射，预乘 alpha。
+float4 PSBubble(VSOutput input) : SV_TARGET
+{
+    const float3 N = normalize(input.normal);
+    const float3 V = SafeNormalize(gCameraPos.xyz - input.worldPos, float3(0.0, 0.0, 1.0));
+    const float NoV = saturate(dot(N, V));
+    const float rim = pow(1.0 - NoV, 2.2);
+
+    const float3 R = reflect(-V, N);
+    const float3 env = gEnvCube.SampleLevel(gSamClamp, R, 0.0).rgb;
+    // 薄膜干涉：随视角/时间缓慢流动的淡彩虹
+    const float3 phase = 0.5 + 0.5 * cos(6.28318 * (float3(0.0, 0.33, 0.67) +
+                                                   rim * 1.6 + gIblParams.w * 0.07));
+    const float3 tint = gBaseColor.rgb;
+    float3 color = env * (0.16 + 0.60 * rim) + tint * phase * (0.14 + 0.55 * rim);
+
+    // 一点点太阳高光，让泡泡在阳光下"亮一下"
+    const float3 L = normalize(-gLightDir.xyz);
+    const float3 H = normalize(L + V);
+    color += gLightColor.rgb * pow(saturate(dot(N, H)), 520.0) * 6.0;
+
+    color = ApplyFog(color, input.worldPos);
+    const float alpha = saturate(0.055 + 0.50 * rim) * saturate(gBaseColor.a);
+    return float4(color * alpha, alpha);
+}

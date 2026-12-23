@@ -118,3 +118,75 @@ TEST_CASE(场景_八步判定所需地标都在画面里) {
     CHECK(hasBackground);
     CHECK(scene.landmarks.size() >= 8);
 }
+
+// =============================================================================
+// v0.4.0 香波地群岛：独立注册、环境数据、可行走范围
+// =============================================================================
+TEST_CASE(场景_香波地群岛作为独立场景注册) {
+    const SceneDefinition* scene = FindScene("sabaody_01");
+    CHECK(scene != nullptr);
+    if (scene == nullptr) return;
+    CHECK(scene->id == "sabaody_01");
+    CHECK(!scene->displayName.empty());
+    CHECK(BuiltinScenes().size() >= 2);
+    // 场景切换的注册表 id 必须唯一（F5/F6 依赖它定位当前场景）
+    for (size_t i = 0; i < BuiltinScenes().size(); ++i) {
+        for (size_t j = i + 1; j < BuiltinScenes().size(); ++j) {
+            CHECK(BuiltinScenes()[i].id != BuiltinScenes()[j].id);
+        }
+    }
+    // 灰盒场景保持不限制活动范围，不能被新字段影响
+    CHECK(Greybox().walkableRadius == 0.0f);
+    CHECK(!Greybox().environment.ocean);
+    std::printf("    场景注册数 %zu，香波地显示名 %s\n", BuiltinScenes().size(),
+                scene->displayName.c_str());
+}
+
+TEST_CASE(香波地_海面岛屿与泡泡环境参数合法) {
+    const SceneDefinition& scene = *FindScene("sabaody_01");
+    const SceneEnvironment& env = scene.environment;
+    CHECK(env.ocean);
+    CHECK(scene.environmentMap == "env/sabaody_day_1k.hdr");
+    // 海平面在岛面（y=0）以下，岛体才露得出海岸线
+    CHECK(env.seaLevel < 0.0f);
+    CHECK(env.islandRadius > 10.0f);
+    CHECK(env.islandHeight > 0.0f);
+    CHECK(env.islandMaterial == "SabaodyGround");
+    CHECK(env.waveHeight > 0.0f);
+    CHECK(env.waveScale > 0.0f);
+    CHECK(env.waveSpeed > 0.0f);
+    CHECK(env.foamStrength > 0.0f && env.foamStrength <= 1.0f);
+    CHECK(env.bubbleCount > 0);
+    CHECK(env.bubbleHeight > 2.0f);
+    CHECK(scene.walkableRadius > 0.0f);
+    CHECK(scene.walkableRadius < env.islandRadius);
+    // 这一版明确不做建筑：道具表必须为空，且没有可见地标方块
+    CHECK(scene.props.empty());
+    for (const Landmark& landmark : scene.landmarks) {
+        CHECK(!landmark.visible);
+    }
+    // 出生点与定点机位都在岛上
+    CHECK(scene.playerStart.XZ().Length() < scene.walkableRadius);
+    CHECK(scene.spot.center.XZ().Length() < scene.walkableRadius);
+    std::printf("    岛半径 %.1f m，可行走 %.1f m，海平面 %.2f m，泡泡 %d 个\n",
+                env.islandRadius, scene.walkableRadius, env.seaLevel, env.bubbleCount);
+}
+
+TEST_CASE(香波地_角色被限制在岛屿可行走圆内) {
+    const SceneDefinition& scene = *FindScene("sabaody_01");
+    GameSession session(scene);
+    session.SetPlayerPosition(Vec3(0.0f, 0.0f, -13.0f), 0.0f);
+
+    InputState forward;
+    forward.moveForward = 1.0f;
+    forward.sprint = true;
+    for (int i = 0; i < 1200; ++i) session.Update(0.01f, forward);
+
+    const CharacterState& actor = session.Character();
+    const float distance = actor.position.XZ().Length();
+    CHECK(distance <= scene.walkableRadius + 1e-3f);
+    CHECK(distance > scene.walkableRadius - 2.0f);  // 确实一直走到边缘，而不是没动
+    CHECK(std::fabs(actor.position.y) < 1e-3f);     // 岛面 y=0，不会掉进海里
+    std::printf("    冲刺 12 s 后离岛心 %.2f m（上限 %.2f m），脚底 y=%.3f\n", distance,
+                scene.walkableRadius, actor.position.y);
+}

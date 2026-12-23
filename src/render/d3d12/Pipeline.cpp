@@ -367,6 +367,8 @@ void Pipeline::CreateGraphicsPipelines(ID3D12Device* device, const std::wstring&
     ComPtr<ID3DBlob> pbrPsTwoSided =
         CompileShader(pbrPath, "PSOpaque", "ps_5_1", twoSidedDefines);
     ComPtr<ID3DBlob> transparentPs = CompileShader(pbrPath, "PSTransparent", "ps_5_1");
+    ComPtr<ID3DBlob> waterPs = CompileShader(pbrPath, "PSWater", "ps_5_1");
+    ComPtr<ID3DBlob> bubblePs = CompileShader(pbrPath, "PSBubble", "ps_5_1");
     ComPtr<ID3DBlob> skyVs = CompileShader(pbrPath, "VSSky", "vs_5_1");
     ComPtr<ID3DBlob> skyPs = CompileShader(pbrPath, "PSSky", "ps_5_1");
     ComPtr<ID3DBlob> shadowVs = CompileShader(shadowPath, "VSMain", "vs_5_1");
@@ -487,7 +489,38 @@ void Pipeline::CreateGraphicsPipelines(ID3D12Device* device, const std::wstring&
                       "CreateGraphicsPipelineState(Fxaa)");
     }
 
-    log::Info("图形 PSO 全部创建成功：%d 个（不透明/双面/透明/阴影/天空/Bloom 下上/色调映射/FXAA）",
+    // ---- v0.4.0 海水（不透明，写深度；不参与阴影 pass） ----
+    {
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC desc = BaseGraphicsDesc(sceneRootSignature_.Get());
+        desc.VS = {pbrVs->GetBufferPointer(), pbrVs->GetBufferSize()};
+        desc.PS = {waterPs->GetBufferPointer(), waterPs->GetBufferSize()};
+        desc.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
+        desc.InputLayout = PbrInputLayout();
+        ThrowIfFailed(device->CreateGraphicsPipelineState(
+                          &desc, IID_PPV_ARGS(&pso_[static_cast<int>(EPso::Water)])),
+                      "CreateGraphicsPipelineState(Water)");
+    }
+
+    // ---- v0.4.0 漂浮泡泡（预乘 alpha，深度只读，双面） ----
+    {
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC desc = BaseGraphicsDesc(sceneRootSignature_.Get());
+        desc.VS = {pbrVs->GetBufferPointer(), pbrVs->GetBufferSize()};
+        desc.PS = {bubblePs->GetBufferPointer(), bubblePs->GetBufferSize()};
+        desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+        desc.BlendState.RenderTarget[0].BlendEnable = TRUE;
+        desc.BlendState.RenderTarget[0].SrcBlend = D3D12_BLEND_ONE;
+        desc.BlendState.RenderTarget[0].DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+        desc.BlendState.RenderTarget[0].SrcBlendAlpha = D3D12_BLEND_ONE;
+        desc.BlendState.RenderTarget[0].DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+        desc.InputLayout = PbrInputLayout();
+        ThrowIfFailed(device->CreateGraphicsPipelineState(
+                          &desc, IID_PPV_ARGS(&pso_[static_cast<int>(EPso::Bubble)])),
+                      "CreateGraphicsPipelineState(Bubble)");
+    }
+
+    log::Info("图形 PSO 全部创建成功：%d 个（不透明/双面/透明/阴影/天空/Bloom 下上/色调映射/FXAA/"
+              "海水/泡泡）",
               static_cast<int>(EPso::Count));
 }
 

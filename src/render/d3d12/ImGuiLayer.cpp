@@ -180,7 +180,7 @@ void ImGuiLayer::Draw(GameSession& session, const SessionSnapshot& snapshot, Gfx
 void ImGuiLayer::DrawHud(GameSession& session, const SessionSnapshot& snapshot) {
     ImGui::SetNextWindowPos(ImVec2(16.0f, 16.0f), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(420.0f, 0.0f), ImGuiCond_FirstUseEver);
-    ImGui::Begin(u8"提灯者 · 灰盒垂直切片", nullptr, ImGuiWindowFlags_NoCollapse);
+    ImGui::Begin(u8"提灯者 · 摄影切片", nullptr, ImGuiWindowFlags_NoCollapse);
 
     const SceneDefinition& scene = session.Scene();
     ImGui::TextDisabled(u8"场景：%s　作者：%s", scene.displayName.c_str(), scene.author.c_str());
@@ -355,6 +355,7 @@ void ImGuiLayer::DrawHud(GameSession& session, const SessionSnapshot& snapshot) 
     ImGui::TextDisabled(u8"WASD 移动　Shift 冲刺　Ctrl 慢走　J 跳跃　G 飞行开关（E 上 / Q 下）");
     ImGui::TextDisabled(u8"轨道相机：按住右键环绕　滚轮缩放臂长 0.8-5 米　枢轴点恒在画面正中");
     ImGui::TextDisabled(u8"拍照：滚轮调 FOV　F 进拍照　空格 快门　R 重拍　Esc 返回　P 暂停　F1 设置　F3 居中调试");
+    ImGui::TextDisabled(u8"场景切换：F5 / F6（启动参数 --scene sabaody_01 可直接进香波地群岛）");
     ImGui::TextDisabled(u8"%.1f FPS", ImGui::GetIO().Framerate);
 
     ImGui::End();

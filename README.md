@@ -25,7 +25,7 @@
 
 | 部分 | 状态 | 说明 |
 |---|---|---|
-| 纯玩法逻辑（状态机、6 米限制、八步判定、评分、碰撞、程序化模型、场景渲染数据、贴图上传布局、相机跟随、视角模式、镜头抖动回归） | **已在 Linux 用 clang 20（zig c++，C++17）编译并运行测试** | 84 个用例 / 1396 条断言全部通过，输出见 [TEST_OUTPUT.txt](docs/TEST_OUTPUT.txt) |
+| 纯玩法逻辑（状态机、6 米限制、八步判定、评分、碰撞、程序化模型、场景渲染数据、贴图上传布局、相机跟随、视角模式、镜头抖动回归） | **已在 Linux 用 clang 20（zig c++，C++17）编译并运行测试** | 88 个用例 / 1428 条断言全部通过（含香波地场景/边界/圆岛绕序用例），输出见 [TEST_OUTPUT.txt](docs/TEST_OUTPUT.txt) |
 | P0 渲染地基（CBV b0 + 根常量 b1 + 后处理 b2、PBR、IBL、阴影、Bloom/ACES/FXAA） | **代码完成，仅通过模拟 SDK 语法 + 常量对齐检查** | 15 个渲染/入口文件通过 `g++ -fsyntax-only`，见 [STATIC_CHECK.txt](docs/STATIC_CHECK.txt) |
 | P1 资产管线（离线烘焙 cgltf → .lmesh/.lmat/.dds，6 个道具 + 3 套材质接入） | **工具在本机实际跑通**，产物做格式与预算校验 | `tools/verify_assets.py` 通过：140k 三角形、21 draw call、显存估算 115.8 MB |
 | P2 程序化提灯者升级（造型 + 发光呼吸 + 光环自转，仍为零骨骼） | **已完成并由测试覆盖** | 4 个零件、名字与摆幅权重不变，只改造型参数与渲染侧脉动 |
@@ -76,6 +76,24 @@
 | 滚轮 | 探索缩放臂长（0.8–5 m）/ 拍照调整 FOV（每格 2°，20°–100°，进拍照默认 45°） |
 | `F1` | 打开 / 关闭设置面板（按键重绑定、灵敏度、Y 轴反转） |
 | `F3` | 居中调试：HUD 输出枢轴点的 NDC 坐标（x/y 应接近 0） |
+| `F5 / F6` | 在已注册场景之间循环切换（灰盒 ↔ 香波地群岛） |
+
+### 1.1 香波地群岛场景（v0.4.0）
+
+独立场景 id：`sabaody_01`。海上世界：四周 4 km 海面、中央半径 30 m 的圆岛地板，
+明亮热带晴空 HDRI + 太阳直射、程序化海浪反射/波光/岸边泡沫、22 个漂浮泡泡，
+地面使用程序化烘焙的珊瑚沙 + 红树林根系 PBR 材质。**这一版没有任何建筑**，
+岛上只有一块地板，可活动范围限制在岛心 28 m 内。
+
+```bat
+:: 方式一：先双击 启动游戏.bat 完成构建，再到 build\Release 下带参数启动
+LanternPhotographer.exe --scene sabaody_01
+
+:: 方式二：直接双击启动默认灰盒场景，进入后按 F5 / F6 循环切换
+```
+
+不传 `--scene` 时仍默认 `greybox_01`，原有灰盒场景的玩法与判定完全不受影响。
+
 
 ---
 
@@ -88,8 +106,8 @@ lantern-photographer/
 ├─ README.md
 ├─ assets/                     # 离线烘焙产物（随包分发，运行时从 exe 同级读取）
 │  ├─ models/<道具>/            # .lmesh（顶点/索引）+ .lmat（材质）+ textures/*.dds
-│  ├─ materials/materials.lmat # 地台/方柱/石块用的 3 套 PBR 材质
-│  └─ env/moonless_golf_1k.hdr # IBL 的 HDRI（缺失时自动退程序化夜空）
+│  ├─ materials/materials.lmat # 地台/方柱/石块 + 香波地岛屿地面 4 套 PBR 材质
+│  └─ env/                     # IBL HDRI（moonless 夜空 / sabaody 热带晴空；缺失时退程序化夜空）
 ├─ docs/
 │  ├─ ARCHITECTURE.md          # 技术选型、架构决策、风险与上线方案
 │  ├─ INTERFACES.md            # 给场景作者/全栈工程师的接口约定
@@ -101,7 +119,7 @@ lantern-photographer/
 │  │  ├─ GameConfig.h          # 所有手感/判定参数集中表
 │  │  ├─ AppSettings.h/.cpp    # 键位/灵敏度 ini 序列化（v0.2.0）
 │  │  ├─ SceneTypes.h          # 场景/地标/道具实例数据结构（v0.3.0 扩展）
-│  │  ├─ SceneLibrary.cpp      # 内置灰盒场景注册表（含 7 个道具实例）
+│  │  ├─ SceneLibrary.cpp      # 内置场景注册表（greybox_01 + sabaody_01）
 │  │  ├─ MeshBuilder.h/.cpp    # 球体/倒锥/环/飘带 + 灰盒方块
 │  │  ├─ PhotoTypes.h          # 状态、输入、判定、HUD 快照类型
 │  │  ├─ StateMachine.h/.cpp   # Explore/Aim/Shot/Result/Pause 转移表
@@ -114,7 +132,7 @@ lantern-photographer/
 │  │  │  ├─ D3D12Common.h      # 常量布局/描述符堆规划/材质标志位（规格常量唯一真源）
 │  │  │  ├─ LanternRenderMath.h# 正交投影 + 阴影偏置矩阵
 │  │  │  ├─ GfxDevice.h/.cpp   # 设备/交换链/HDR/LDR/Bloom/阴影图/CB 环/Fence/resize
-│  │  │  ├─ Pipeline.h/.cpp    # RS_Scene / RS_Post / RS_Ibl + 9 图形 PSO + 5 计算 PSO
+│  │  │  ├─ Pipeline.h/.cpp    # RS_Scene / RS_Post / RS_Ibl + 11 图形 PSO + 5 计算 PSO
 │  │  │  ├─ GpuMesh.h/.cpp     # PbrVertex(68B) + DEFAULT 堆 + 一次性 staging 上传
 │  │  │  ├─ TextureLoader.h/.cpp # DDS(DX10 头) + Radiance HDR 解码
 │  │  │  ├─ Material.h/.cpp    # 每材质 4 连描述符块

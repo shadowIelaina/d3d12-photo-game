@@ -12,7 +12,7 @@ namespace {
 
 Landmark MakeLandmark(const char* name, const Vec3& center, const Vec3& halfExtents,
                       const Vec3& color, bool solid = true, bool occluder = true,
-                      const char* material = "") {
+                      const char* material = "", bool visible = true) {
     Landmark lm;
     lm.name = name;
     lm.bounds = Aabb::FromCenterExtents(center, halfExtents);
@@ -20,6 +20,7 @@ Landmark MakeLandmark(const char* name, const Vec3& center, const Vec3& halfExte
     lm.solid = solid;
     lm.occluder = occluder;
     lm.material = material;
+    lm.visible = visible;
     return lm;
 }
 
@@ -124,6 +125,59 @@ std::vector<SceneDefinition> BuildAllScenes() {
         MakeProp("wooden_lantern_01", Vec3(3.2f, 0.55f, 3.4f), 30.0f, 1.4f, 0.6f));
 
     scenes.push_back(greybox);
+
+    // ---------------------------------------------------------------------
+    // 香波地群岛（v0.4.0）：海上世界 —— 四周全是海，中间一座圆岛。
+    // 这一版刻意不放任何建筑/道具，只保留一块岛屿地板，把重点放在
+    // 天空、海水、红树林色地面和漂浮泡泡的氛围上。
+    // ---------------------------------------------------------------------
+    SceneDefinition sabaody;
+    sabaody.id = "sabaody_01";
+    sabaody.displayName = "香波地 · 泡泡群岛";
+    sabaody.author = "全栈工程师";
+    sabaody.playerStart = Vec3(0.0f, 0.0f, -13.0f);
+    sabaody.playerYawDeg = 0.0f;
+    sabaody.spot.center = Vec3(0.0f, 0.0f, 0.0f);
+    sabaody.spot.radius = 2.6f;
+
+    // 热带正午偏下午的阳光：高度角约 46°，海面能同时反到天空和太阳。
+    sabaody.lightDirection = Vec3(-0.38f, -0.72f, -0.58f);
+    sabaody.lightColor = Vec3(1.0f, 0.955f, 0.88f);
+    sabaody.skyColor = Vec3(0.62f, 0.82f, 0.95f);  // 远景雾色 = 通透的海天蓝
+    sabaody.ambient = 0.55f;
+    sabaody.environmentMap = "env/sabaody_day_1k.hdr";
+    sabaody.exposure = 0.0f;
+    sabaody.iblDiffuse = 1.0f;
+    sabaody.iblSpecular = 1.0f;
+    sabaody.shadowStrength = 0.68f;
+    sabaody.fogDensity = 0.22f;  // 热带海雾：只压远景，近处保持通透
+    sabaody.groundUvScale = 0.09f;
+    sabaody.groundColor = Vec3(0.78f, 0.68f, 0.52f);
+
+    sabaody.environment.ocean = true;
+    sabaody.environment.seaLevel = -0.75f;
+    sabaody.environment.waterDeepColor = Vec3(0.014f, 0.105f, 0.145f);
+    sabaody.environment.waterShallowColor = Vec3(0.090f, 0.470f, 0.490f);
+    sabaody.environment.waveHeight = 0.38f;
+    sabaody.environment.waveScale = 0.55f;
+    sabaody.environment.waveSpeed = 1.0f;
+    sabaody.environment.foamStrength = 0.85f;
+    sabaody.environment.islandRadius = 30.0f;
+    sabaody.environment.islandHeight = 3.0f;
+    sabaody.environment.islandMaterial = "SabaodyGround";
+    sabaody.environment.bubbleCount = 22;
+    sabaody.environment.bubbleTint = Vec3(0.86f, 0.96f, 1.0f);
+    sabaody.environment.bubbleHeight = 9.0f;
+    // 岛半径 30 m，角色最远走到 28 m，永远留出 2 m 的观景边缘。
+    sabaody.walkableRadius = 28.0f;
+
+    // 岛面本身由渲染层按 environment 生成圆岛网格；这里保留一条不可见的
+    // 地标描述，方便后续碰撞/遮挡扩展，同时向测试表明"没有第二块可见地板"。
+    sabaody.landmarks.push_back(
+        MakeLandmark("岛面", Vec3(0.0f, -1.5f, 0.0f), Vec3(30.0f, 1.5f, 30.0f),
+                     Vec3(0.78f, 0.68f, 0.52f), false, false, "SabaodyGround", false));
+    // 明确不放任何道具：这一版只有一块地板。
+    scenes.push_back(sabaody);
     return scenes;
 }
 

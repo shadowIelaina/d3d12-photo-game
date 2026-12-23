@@ -21,6 +21,18 @@ bool ValidMesh(const ProceduralMesh& mesh) {
     return true;
 }
 
+// 闭合网格的有向体积：用来检查三角形绕序是否统一朝外（香波地圆岛依赖这一点）
+double SignedVolume(const ProceduralMesh& mesh) {
+    double volume = 0.0;
+    for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+        const Vec3 a = mesh.vertices[mesh.indices[i]].position;
+        const Vec3 b = mesh.vertices[mesh.indices[i + 1]].position;
+        const Vec3 c = mesh.vertices[mesh.indices[i + 2]].position;
+        volume += static_cast<double>(Dot(a, Cross(b, c))) / 6.0;
+    }
+    return volume;
+}
+
 } // namespace
 
 TEST_CASE(角色模型_由球体倒锥环飘带四个零件组成) {
@@ -75,4 +87,25 @@ TEST_CASE(灰盒_球体顶点都落在半径上) {
     for (const MeshVertex& v : sphere.vertices) {
         CHECK_NEAR(v.position.Length(), 0.34f, 1e-4);
     }
+}
+
+TEST_CASE(几何_香波地圆岛网格闭合且绕序统一) {
+    // 海面以下看不到，但岛体侧面必须与顶面同向朝外，否则背面剔除会挖空岛缘。
+    const float bottom = 30.0f;
+    const float top = 28.95f;
+    const float height = 3.0f;
+    const ProceduralMesh island =
+        BuildInvertedCone(bottom, top, height, 96, Vec3(1, 1, 1), 0.0f);
+    CHECK(ValidMesh(island));
+    CHECK(island.indices.size() == static_cast<size_t>(96 * 12));
+
+    const double volume = SignedVolume(island);
+    const double expected =
+        3.141592653589793 * static_cast<double>(height) / 3.0 *
+        (static_cast<double>(bottom) * bottom + static_cast<double>(bottom) * top +
+         static_cast<double>(top) * top);
+    // 与球体使用同一套朝向（有向体积同号），且大小符合圆台体积公式
+    CHECK(volume * SignedVolume(BuildSphere(1.0f, 24, 16, Vec3(1, 1, 1), 0.0f)) > 0.0);
+    CHECK(std::fabs(std::fabs(volume) - expected) < expected * 0.02);
+    std::printf("    圆岛有向体积 %.1f（圆台公式 %.1f），绕序与球体一致\n", volume, expected);
 }

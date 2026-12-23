@@ -43,6 +43,7 @@ cbuffer ObjectCB : register(b1)
 #define MAT_EMISSIVE_TEX  8
 #define MAT_TWO_SIDED     16
 #define MAT_TRANSPARENT   32
+#define MAT_NO_SHADOW     64
 
 // ---------------- 工具函数 ----------------
 float Pow5(float x) { return x * x * x * x * x; }

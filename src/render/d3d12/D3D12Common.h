@@ -138,6 +138,7 @@ constexpr UINT kMatOrmTex = 1u << 2;        // 有 ORM 贴图（R=AO G=Roughness
 constexpr UINT kMatEmissiveTex = 1u << 3;   // 有自发光贴图
 constexpr UINT kMatTwoSided = 1u << 4;      // 双面（调试用，剔除模式由 PSO 决定）
 constexpr UINT kMatTransparent = 1u << 5;   // 透明（alpha 取 baseColor.w）
+constexpr UINT kMatNoShadow = 1u << 6;      // v0.4.0：不参与阴影 pass（海面等大范围表面）
 
 // ---------------- GPU 常量布局 ----------------
 // 与 src/render/shaders/Common.hlsli 的 cbuffer 一一对应（float 个数必须一致）

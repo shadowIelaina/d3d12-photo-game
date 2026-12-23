@@ -47,7 +47,8 @@ std::string NarrowPath(const std::wstring& wide) {
 } // namespace
 
 int Win32App::Run(HINSTANCE instance, int showCmd, bool noImgui, bool ibl, bool shadow, bool bloom,
-                  bool fxaa, bool debugLayer, bool skipAssets, const std::string& assetsRoot) {
+                  bool fxaa, bool debugLayer, bool skipAssets, const std::string& assetsRoot,
+                  const std::string& sceneId) {
     noImgui_ = noImgui;
     debugLayer_ = debugLayer;
     renderOptions_.ibl = ibl;
@@ -56,6 +57,7 @@ int Win32App::Run(HINSTANCE instance, int showCmd, bool noImgui, bool ibl, bool 
     renderOptions_.fxaa = fxaa;
     renderOptions_.skipAssets = skipAssets;
     assetsRoot_ = assetsRoot;
+    initialSceneId_ = sceneId.empty() ? "greybox_01" : sceneId;
     if (noImgui_) log::Warn("已启用 --no-imgui：跳过全部 ImGui 初始化与渲染（仅窗口 + 场景）");
     if (skipAssets) log::Warn("已启用 --no-assets：不读 assets/，用程序化灰盒跑完整帧");
     if (debugLayer) log::Warn("已启用 --debug-layer：性能会明显下降，仅用于排查");
@@ -173,30 +175,80 @@ bool Win32App::Initialize() {
         uiReady_ = true;
     }
 
-    const SceneDefinition* scene = FindScene("greybox_01");
-    if (scene == nullptr) {
-        log::Error("找不到内置灰盒场景 greybox_01");
-        log::ShowMessageBox("启动失败", "找不到内置灰盒场景 greybox_01。\n详细信息见 lantern.log。");
-        return false;
-    }
-    session_ = std::make_unique<GameSession>(*scene);
-    session_->SetAspectRatio(gfx_.Aspect());
-    session_->SetArmLength(settings_.armLength);
-    log::Info("视图设置：灵敏度 %.4f，Y 轴反转 %s，弹簧臂 %.2f 米", settings_.lookSensitivity,
-              settings_.invertLookY ? "开" : "关", settings_.armLength);
-
-    const std::wstring shaderDir = ExecutableDirectory() + L"\\shaders";
     if (assetsRoot_.empty()) {
         assetsRoot_ = NarrowPath(ExecutableDirectory()) + "\\assets";
     }
     log::Info("着色器目录：%s（exe 同级 shaders\\，含 Common.hlsli / Pbr / Shadow / Post / Ibl）",
               "shaders");
     log::Info("资源目录：%s", assetsRoot_.c_str());
-    renderer_.Init(gfx_, *scene, shaderDir, assetsRoot_, renderOptions_);
+    if (!LoadScene(initialSceneId_)) {
+        log::Error("场景加载失败：%s", initialSceneId_.c_str());
+        log::ShowMessageBox("启动失败", "场景加载失败。\n详细信息见 lantern.log。");
+        return false;
+    }
 
     initialized_ = true;
     log::Info("初始化全部完成，进入主循环");
     return true;
+}
+
+bool Win32App::LoadScene(const std::string& sceneId) {
+    const SceneDefinition* scene = FindScene(sceneId);
+    if (scene == nullptr) {
+        log::Warn("找不到场景 %s，回退到 greybox_01", sceneId.c_str());
+        scene = FindScene("greybox_01");
+    }
+    if (scene == nullptr) {
+        log::Error("场景注册表为空：连 greybox_01 都找不到");
+        return false;
+    }
+
+    session_ = std::make_unique<GameSession>(*scene);
+    session_->SetAspectRatio(gfx_.Aspect());
+    session_->SetArmLength(settings_.armLength);
+    sceneId_ = scene->id;
+
+    const std::wstring shaderDir = ExecutableDirectory() + L"\\shaders";
+    renderer_.Init(gfx_, *scene, shaderDir, assetsRoot_, renderOptions_);
+    log::Info("场景就绪：%s（id=%s，显示名=%s）", scene->id.c_str(), scene->id.c_str(),
+              scene->displayName.c_str());
+    return true;
+}
+
+void Win32App::SwitchScene(const std::string& sceneId) {
+    if (!initialized_) return;
+    if (sceneId == sceneId_) return;
+    if (FindScene(sceneId) == nullptr) {
+        log::Warn("场景切换失败：找不到 %s", sceneId.c_str());
+        return;
+    }
+    const std::string previous = sceneId_;
+    const gfx::RenderToggles toggles = renderer_.Toggles();
+    log::Info("切换场景：%s → %s", previous.c_str(), sceneId.c_str());
+    // 先等上一帧 GPU 工作完成，再释放旧场景的网格/材质/IBL，避免释放正在使用的资源。
+    gfx_.WaitForGpu();
+    renderer_.Shutdown();
+    if (!LoadScene(sceneId)) {
+        log::Error("新场景加载失败，回退到 %s", previous.c_str());
+        LoadScene(previous);
+    } else {
+        renderer_.Toggles() = toggles;  // 保留答辩时逐层开关的状态
+    }
+}
+
+void Win32App::CycleScene(int delta) {
+    const std::vector<SceneDefinition>& scenes = BuiltinScenes();
+    if (scenes.empty()) return;
+    size_t index = 0;
+    for (size_t i = 0; i < scenes.size(); ++i) {
+        if (scenes[i].id == sceneId_) {
+            index = i;
+            break;
+        }
+    }
+    const int count = static_cast<int>(scenes.size());
+    const int next = ((static_cast<int>(index) + delta) % count + count) % count;
+    SwitchScene(scenes[static_cast<size_t>(next)].id);
 }
 
 void Win32App::Tick(float dt) {
@@ -312,6 +364,10 @@ void Win32App::UpdateSessionInput(float dt) {
 
 void Win32App::HandleActionKeys() {
     if (GetForegroundWindow() != hwnd_) return;
+
+    // v0.4.0：F5 / F6 在已注册场景之间循环切换（灰盒 ↔ 香波地群岛）
+    if (WasKeyPressed(VK_F5)) CycleScene(-1);
+    if (WasKeyPressed(VK_F6)) CycleScene(1);
 
     if (WasKeyPressed(settings_.Key(EAction::EnterAim))) session_->EnterAim();
     if (WasKeyPressed(settings_.Key(EAction::Shutter))) session_->Shutter();

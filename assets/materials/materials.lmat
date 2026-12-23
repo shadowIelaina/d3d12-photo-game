@@ -35,3 +35,16 @@ flags=7
 baseColorTex=materials/Rock030/Rock030_basecolor.dds
 normalTex=materials/Rock030/Rock030_normal.dds
 ormTex=materials/Rock030/Rock030_orm.dds
+
+# 香波地群岛：暖色珊瑚沙地 + 红树林根系纹理（程序化烘焙，512² 全 mip 链）
+[material]
+name=SabaodyGround
+baseColor=1 1 1
+metallic=0.0
+roughness=1.0
+emissive=0 0 0
+emissiveScale=0
+flags=7
+baseColorTex=materials/SabaodyGround/SabaodyGround_basecolor.dds
+normalTex=materials/SabaodyGround/SabaodyGround_normal.dds
+ormTex=materials/SabaodyGround/SabaodyGround_orm.dds

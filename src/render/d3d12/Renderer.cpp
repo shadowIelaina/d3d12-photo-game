@@ -26,6 +26,14 @@ UINT BlockForMaterial(const MaterialTable& materials, const std::string& name) {
     return kSrvDefaultMaterial;
 }
 
+// v0.4.0：泡泡布局用的确定性散列（同一场景每次启动外观一致）
+float Hash01(unsigned int value) {
+    unsigned int n = value * 747796405u + 2891336453u;
+    n = ((n >> ((n >> 28u) + 4u)) ^ n) * 277803737u;
+    n = (n >> 22u) ^ n;
+    return static_cast<float>(n) / 4294967295.0f;
+}
+
 } // namespace
 
 void Renderer::Init(GfxDevice& gfx, const SceneDefinition& scene, const std::wstring& shaderDir,
@@ -53,6 +61,7 @@ void Renderer::Init(GfxDevice& gfx, const SceneDefinition& scene, const std::wst
     BuildCharacter(gfx);
     if (!options.skipAssets) BuildPropDrawItems(gfx, scene);
     BuildStaticMeshes(gfx, scene);
+    BuildEnvironmentMeshes(gfx, scene);
 
     shadow_.Init(gfx, scene);
     // --no-assets 时连 HDRI 也不读：IBL 走程序化夜空（compute 路径照样执行）
@@ -160,7 +169,12 @@ void Renderer::BuildStaticMeshes(GfxDevice& gfx, const SceneDefinition& scene) {
     std::map<std::string, ProceduralMesh> groups;
     const ProceduralMesh unitBox = BuildUnitBox();
     for (const Landmark& landmark : scene.landmarks) {
-        const bool visible = landmark.visible || stats_.greyboxFallback;
+        // 海洋场景的岛面由 BuildEnvironmentMeshes 负责（圆岛 + 材质），
+        // 即使 --no-assets 触发灰盒兜底，也不要再叠一个 60×3×60 的方块。
+        const bool environmentOwnsMesh =
+            scene.environment.ocean && !scene.environment.islandMaterial.empty() &&
+            landmark.material == scene.environment.islandMaterial;
+        const bool visible = landmark.visible || (stats_.greyboxFallback && !environmentOwnsMesh);
         if (!visible) continue;
         const Vec3 size = landmark.bounds.max - landmark.bounds.min;
         const Vec3 center = landmark.bounds.Center();
@@ -213,6 +227,123 @@ void Renderer::BuildStaticMeshes(GfxDevice& gfx, const SceneDefinition& scene) {
         item.roughness = 0.55f;
         item.emissive = 0.55f;
         opaqueItems_.push_back(item);
+    }
+}
+
+void Renderer::BuildEnvironmentMeshes(GfxDevice& gfx, const SceneDefinition& scene) {
+    const SceneEnvironment& env = scene.environment;
+    if (!env.ocean) return;
+
+    // ---------------- 海面：一张 4 km 宽的低矮薄板，逐像素法线在 PSWater 里算 ----------------
+    {
+        ProceduralMesh ocean = BuildUnitBox();
+        ocean.name = "ocean_surface";
+        // 顶点色 = 浅滩色（PSWater 用 input.color 做浪尖颜色）
+        for (MeshVertex& vertex : ocean.vertices) vertex.color = env.waterShallowColor;
+        oceanMesh_.Create(gfx, ocean, 1.0f);
+        if (oceanMesh_.Valid()) {
+            RenderItem item;
+            item.mesh = &oceanMesh_;
+            item.indexCount = oceanMesh_.indexCount;
+            item.world = Mat4::Scale(Vec3(4000.0f, 0.02f, 4000.0f)) *
+                         Mat4::Translation(Vec3(0.0f, env.seaLevel, 0.0f));
+            item.materialBlock = kSrvDefaultMaterial;
+            item.baseColor = env.waterDeepColor;
+            item.metallic = env.waveHeight;   // PSWater：浪高
+            item.roughness = env.waveScale;   // PSWater：波数
+            item.emissive = env.waveSpeed;    // PSWater：波速
+            item.waterFoam = env.foamStrength;
+            item.flags = kMatNoShadow;
+            item.isWater = true;
+            opaqueItems_.push_back(item);
+            log::Info("海面网格：4000×4000 m，海平面 %.2f m，浪高 %.2f / 波数 %.2f / 波速 %.2f，"
+                      "岸边泡沫 %.2f",
+                      env.seaLevel, env.waveHeight, env.waveScale, env.waveSpeed,
+                      env.foamStrength);
+        }
+    }
+
+    // ---------------- 圆岛地板：一块很薄的截锥（顶面 y=0），不建任何建筑 ----------------
+    if (env.islandRadius > 0.5f) {
+        const float height = std::max(env.islandHeight, 0.2f);
+        // 有材质贴图时顶点色保持白色（颜色由贴图决定）；缺材质时退成暖沙色
+        const bool hasMaterial =
+            !env.islandMaterial.empty() && materials_.Find(env.islandMaterial) != nullptr;
+        const Vec3 islandColor = hasMaterial ? Vec3(1.0f, 1.0f, 1.0f) : scene.groundColor;
+        // BuildInvertedCone(底半径, 顶半径, ...)：底部略宽，露出自然的岛缘斜坡
+        const float topRadius = env.islandRadius;
+        const float bottomRadius = env.islandRadius * 1.04f;
+        ProceduralMesh island = BuildInvertedCone(bottomRadius, topRadius, height, 96,
+                                                  islandColor, 0.0f);
+        island.name = "sabaody_island";
+        islandMesh_.Create(gfx, island, scene.groundUvScale);
+        if (islandMesh_.Valid()) {
+            RenderItem item;
+            item.mesh = &islandMesh_;
+            item.indexCount = islandMesh_.indexCount;
+            item.world = Mat4::Translation(Vec3(0.0f, -height, 0.0f));
+            item.materialBlock = BlockForMaterial(materials_, env.islandMaterial);
+            item.baseColor = Vec3(1.0f, 1.0f, 1.0f);
+            item.metallic = 0.0f;
+            item.roughness = 0.9f;
+            item.flags = 0;
+            opaqueItems_.push_back(item);
+            log::Info("岛屿地板：半径 %.1f m，厚度 %.1f m，材质「%s」", env.islandRadius, height,
+                      env.islandMaterial.empty() ? "(默认)" : env.islandMaterial.c_str());
+        }
+    }
+
+    // ---------------- 漂浮泡泡：网格只建一次，实例每帧按时间上升/漂移 ----------------
+    if (env.bubbleCount > 0) {
+        ProceduralMesh bubble = BuildSphere(1.0f, 18, 12, Vec3(1.0f, 1.0f, 1.0f), 0.0f);
+        bubble.name = "sabaody_bubble";
+        bubbleMesh_.Create(gfx, bubble, 1.0f);
+        const int count = std::min(std::max(env.bubbleCount, 0), 48);
+        bubbles_.clear();
+        bubbles_.reserve(static_cast<size_t>(count));
+        const float radiusLimit = env.islandRadius > 1.0f ? env.islandRadius * 0.82f : 18.0f;
+        for (int i = 0; i < count; ++i) {
+            const unsigned int seed = static_cast<unsigned int>(i) * 13u + 1u;
+            const float angle = static_cast<float>(i) * 2.399963f + Hash01(seed) * 0.9f;
+            const float distance = 2.5f + Hash01(seed + 1u) * std::max(radiusLimit - 2.5f, 1.0f);
+            BubbleSpec spec;
+            spec.anchor = Vec3(std::cos(angle) * distance, 0.0f, std::sin(angle) * distance);
+            spec.radius = 0.30f + Hash01(seed + 2u) * 0.95f;
+            spec.phase = Hash01(seed + 3u);
+            spec.rise = 0.25f + Hash01(seed + 4u) * 0.55f;
+            bubbles_.push_back(spec);
+        }
+        log::Info("漂浮泡泡：%d 个实例，上升高度 %.1f m", count, env.bubbleHeight);
+    }
+}
+
+void Renderer::RefreshBubbles(const SceneDefinition& scene, float time) {
+    bubbleItems_.clear();
+    if (bubbles_.empty() || !bubbleMesh_.Valid()) return;
+    const SceneEnvironment& env = scene.environment;
+    const float cycle = std::max(env.bubbleHeight, 2.0f);
+    for (const BubbleSpec& spec : bubbles_) {
+        // 0..1 的生命进度：从海面升到设定高度后回到起点；两端缩放到 0 避免"啪"地出现/消失
+        const float raw = spec.phase * cycle + time * spec.rise;
+        const float life = (raw - std::floor(raw / cycle) * cycle) / cycle;
+        const float pop = Clamp01(life / 0.08f) * Clamp01((1.0f - life) / 0.12f);
+        const float radius = spec.radius * (0.45f + 0.55f * life) * pop;
+        if (radius < 0.01f) continue;
+        const float driftX = std::sin(time * 0.31f + spec.phase * 6.28319f) * 0.55f;
+        const float driftZ = std::cos(time * 0.27f + spec.phase * 4.18879f) * 0.55f;
+        const Vec3 position(spec.anchor.x + driftX, 0.55f + life * cycle, spec.anchor.z + driftZ);
+
+        RenderItem item;
+        item.mesh = &bubbleMesh_;
+        item.indexCount = bubbleMesh_.indexCount;
+        item.world = Mat4::Scale(Vec3(radius, radius, radius)) * Mat4::Translation(position);
+        item.materialBlock = kSrvDefaultMaterial;
+        item.baseColor = env.bubbleTint;
+        item.metallic = 0.0f;
+        item.roughness = 0.05f;
+        item.flags = kMatTransparent | kMatTwoSided;
+        item.isBubble = true;
+        bubbleItems_.push_back(item);
     }
 }
 
@@ -323,7 +454,8 @@ void Renderer::BuildFrameConstants(GfxDevice& gfx, const SessionSnapshot& snapsh
     frame.fogParams[0] = 8.0f;
     frame.fogParams[1] = 60.0f;
     frame.fogParams[2] = 0.15f;
-    frame.fogParams[3] = 0.0f;
+    // v0.4.0：w 槽在旧场景里保留；海洋场景用它传岛半径，PSWater 据此画岸边泡沫
+    frame.fogParams[3] = scene.environment.ocean ? scene.environment.islandRadius : 0.0f;
 
     void* cpuPointer = nullptr;
     frameCb_ = gfx.AllocConstants(sizeof(FrameConstants), cpuPointer);
@@ -359,7 +491,8 @@ void Renderer::DrawItem(GfxDevice& gfx, ID3D12GraphicsCommandList* list, const R
     constants.baseColor[1] = item.baseColor.y;
     constants.baseColor[2] = item.baseColor.z;
     // 不透明通道用 screen-door 淡出：alpha < 1 时像素级抖动丢弃（见 Pbr.hlsl PSOpaque）
-    constants.baseColor[3] = item.fade;
+    // 海面例外：PSWater 把 gBaseColor.w 当作岸边泡沫强度，不吃遮挡淡出。
+    constants.baseColor[3] = item.isWater ? item.waterFoam : item.fade;
     constants.material[0] = item.metallic;
     constants.material[1] = item.roughness;
     constants.material[2] = item.emissive;
@@ -387,8 +520,8 @@ void Renderer::DrawShadowPass(GfxDevice& gfx) {
     list->SetPipelineState(pipeline_.Pso(EPso::Shadow));
 
     for (const RenderItem& item : frameOpaque_) {
-        // 透明物体不投影（render-spec/02 第 8 节）
-        if ((item.flags & kMatTransparent) != 0) continue;
+        // 透明物体不投影（render-spec/02 第 8 节）；海面这种大范围表面也不投影
+        if ((item.flags & (kMatTransparent | kMatNoShadow)) != 0) continue;
         // 阴影 PSO 没有像素着色器，材质表与标志位都不参与
         DrawItem(gfx, list, item);
     }
@@ -421,23 +554,29 @@ void Renderer::DrawMainPass(GfxDevice& gfx, const SceneDefinition& scene) {
     list->SetPipelineState(pipeline_.Pso(EPso::Sky));
     list->DrawInstanced(3, 1, 0, 0);
 
-    // ---- 不透明 ----
-    bool twoSided = false;
-    list->SetPipelineState(pipeline_.Pso(EPso::Opaque));
+    // ---- 不透明（海面用独立 PSWater，其余 PBR；按材质排序，PSO 只在状态变化时切换） ----
+    int opaqueState = -1;  // 0 = 单面 PBR，1 = 双面 PBR，2 = 海水
     for (const RenderItem& item : frameOpaque_) {
-        const bool wantTwoSided = (item.flags & kMatTwoSided) != 0;
-        if (wantTwoSided != twoSided) {
-            twoSided = wantTwoSided;
+        const int want = item.isWater ? 2 : ((item.flags & kMatTwoSided) != 0 ? 1 : 0);
+        if (want != opaqueState) {
+            opaqueState = want;
             list->SetPipelineState(
-                pipeline_.Pso(twoSided ? EPso::OpaqueTwoSided : EPso::Opaque));
+                pipeline_.Pso(want == 2 ? EPso::Water
+                                        : (want == 1 ? EPso::OpaqueTwoSided : EPso::Opaque)));
         }
         DrawItem(gfx, list, item);
     }
 
-    // ---- 透明（深度只读、远到近） ----
+    // ---- 透明（深度只读、远到近）：泡泡用 PSBubble，灯笼玻璃仍走 PSTransparent ----
     if (!frameTransparent_.empty()) {
-        list->SetPipelineState(pipeline_.Pso(EPso::Transparent));
+        int transparentState = -1;
         for (const RenderItem& item : frameTransparent_) {
+            const int want = item.isBubble ? 1 : 0;
+            if (want != transparentState) {
+                transparentState = want;
+                list->SetPipelineState(
+                    pipeline_.Pso(want == 1 ? EPso::Bubble : EPso::Transparent));
+            }
             DrawItem(gfx, list, item);
         }
     }
@@ -457,12 +596,14 @@ void Renderer::DrawScene(GfxDevice& gfx, const SessionSnapshot& snapshot,
     BuildFrameConstants(gfx, snapshot, scene, cameraForward);
 
     RefreshCharacterItems(snapshot);
+    RefreshBubbles(scene, snapshot.time);
 
     frameOpaque_.clear();
     frameOpaque_.reserve(opaqueItems_.size() + characterItems_.size());
     frameOpaque_.insert(frameOpaque_.end(), opaqueItems_.begin(), opaqueItems_.end());
     frameOpaque_.insert(frameOpaque_.end(), characterItems_.begin(), characterItems_.end());
     frameTransparent_ = transparentItems_;
+    frameTransparent_.insert(frameTransparent_.end(), bubbleItems_.begin(), bubbleItems_.end());
     // v0.3.10：把逻辑层算好的遮挡透明度贴到对应道具上（淡入淡出都已在逻辑层平滑）
     auto applyFade = [&snapshot](RenderItem& item) {
         if (item.fadeIndex < 0 ||
@@ -513,6 +654,11 @@ void Renderer::Shutdown() {
     for (GpuMesh& mesh : landmarkMeshes_) mesh.Reset();
     landmarkMeshes_.clear();
     ringMesh_.Reset();
+    oceanMesh_.Reset();
+    islandMesh_.Reset();
+    bubbleMesh_.Reset();
+    bubbles_.clear();
+    bubbleItems_.clear();
     for (int i = 0; i < kMaxCharacterParts; ++i) characterMeshes_[i].Reset();
     opaqueItems_.clear();
     transparentItems_.clear();

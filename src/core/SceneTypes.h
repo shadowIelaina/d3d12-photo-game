@@ -43,6 +43,26 @@ struct PropPlacement {
     float emissive = 0.0f;          // >0 时覆盖材质自发光强度（火塘/灯笼）
 };
 
+// 海洋 / 岛屿环境（v0.4.0 新增，纯数据）
+// 不是所有场景都需要海：ocean=false 时渲染层完全跳过海面与泡泡，行为与旧场景一致。
+struct SceneEnvironment {
+    bool ocean = false;
+    float seaLevel = -0.8f;          // 海平面高度（岛面在 y=0）
+    // 海面颜色：deep = 水体本色，shallow = 浅滩/浪尖的亮色（同时作为海面网格顶点色）
+    Vec3 waterDeepColor{0.014f, 0.105f, 0.145f};
+    Vec3 waterShallowColor{0.090f, 0.470f, 0.490f};
+    float waveHeight = 0.40f;        // 主浪振幅（米）
+    float waveScale = 0.55f;         // 波数（rad/米），越大浪越密
+    float waveSpeed = 1.0f;          // 波速倍率
+    float foamStrength = 0.85f;      // 岸边泡沫强度 0..1
+    float islandRadius = 0.0f;       // >0 时渲染一座圆岛地板；0 = 不画岛
+    float islandHeight = 1.6f;       // 岛体厚度（海面以下）
+    std::string islandMaterial;      // 岛面材质名（materials.lmat），缺省走默认材质
+    int bubbleCount = 18;            // 空中漂浮泡泡数量（0 = 不画）
+    Vec3 bubbleTint{0.86f, 0.96f, 1.0f};
+    float bubbleHeight = 7.0f;       // 泡泡上升循环的高度范围
+};
+
 // 一个完整场景的定义。四个场景作者各自新增一个 SceneDefinition 即可。
 struct SceneDefinition {
     std::string id;             // 唯一 id，用于命令行/存档
@@ -69,9 +89,15 @@ struct SceneDefinition {
     float fogDensity = 0.022f;          // 距离雾密度
     float groundUvScale = 1.0f;         // 地台/方块 UV 平铺密度（次/米）
     Vec3 groundColor{0.34f, 0.35f, 0.37f};
+
+    // ---------------- v0.4.0 海洋世界（香波地群岛） ----------------
+    SceneEnvironment environment;       // ocean=false 时完全不影响旧场景
+    // >0 时把角色限制在以原点为圆心、该半径的水平圆内（海岛场景防止走进海里）；
+    // 0 = 不限制（灰盒场景保持原行为）。
+    float walkableRadius = 0.0f;
 };
 
-// 已注册场景表（当前只有灰盒切片，后续场景作者追加）
+// 已注册场景表（灰盒切片 + 香波地群岛，后续场景作者继续追加）
 const std::vector<SceneDefinition>& BuiltinScenes();
 const SceneDefinition* FindScene(const std::string& id);
 

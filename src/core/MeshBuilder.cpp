@@ -110,8 +110,10 @@ ProceduralMesh BuildInvertedCone(float bottomRadius, float topRadius, float heig
     }
     for (int i = 0; i < slices; ++i) {
         const uint32_t a = static_cast<uint32_t>(i * 2);
-        AddTriangle(mesh, a, a + 1, a + 2);
-        AddTriangle(mesh, a + 1, a + 3, a + 2);
+        // 侧面按"底_i → 底_{i+1} → 顶_{i+1} / 底_i → 顶_{i+1} → 顶_i"绕序，
+        // 与 BuildUnitBox 的侧面一致，正面朝外（否则 D3D 背面剔除会把岛体侧面剔掉）。
+        AddTriangle(mesh, a, a + 2, a + 3);
+        AddTriangle(mesh, a, a + 3, a + 1);
     }
 
     // 顶盖

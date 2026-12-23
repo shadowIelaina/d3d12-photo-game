@@ -1,6 +1,6 @@
 #pragma once
 // =============================================================================
-// Pipeline.h —— 3 套根签名 + 9 个图形 PSO + 5 个计算 PSO
+// Pipeline.h —— 3 套根签名 + 11 个图形 PSO + 5 个计算 PSO
 // 严格按 render-spec/02-render-spec.md 第 2、5.3 节：
 //   RS_Scene：p0 = CBV b0（帧常量 304 B）
 //             p1 = 根常量 b1（物体常量 24 DWORD）
@@ -31,6 +31,8 @@ enum class EPso {
     BloomUp,             // Bloom 上采样（加法混合）
     Tonemap,             // ACES + gamma
     Fxaa,                // FXAA → 后台缓冲
+    Water,               // v0.4.0 海水（不透明，不投影）
+    Bubble,              // v0.4.0 漂浮泡泡（预乘 alpha，深度只读）
     Count
 };
 
